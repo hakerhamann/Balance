@@ -5,15 +5,6 @@ import androidx.work.*
 import kotlinx.coroutines.flow.Flow
 import java.io.IOException
 
-interface FamilyAccess {
-    suspend fun login(email: String, password: CharArray)
-    suspend fun register(email: String, password: CharArray)
-    suspend fun recover(email: String)
-    suspend fun create(name: String): String
-    suspend fun invite(familyId: String): String
-    suspend fun join(code: String)
-    suspend fun signOut(allSessions: Boolean)
-}
 
 enum class Receipt { ACCEPTED, DUPLICATE, CONFLICT }
 interface Replica {
@@ -36,11 +27,11 @@ class Synchronize(private val journal: Journal, private val replica: Replica) {
     }
 }
 
-interface SyncProvider { val sync: Synchronize }
+interface SyncProvider { val cloud: Cloud }
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val sync = (applicationContext as? SyncProvider)?.sync ?: return Result.failure()
+        val sync = (applicationContext as? SyncProvider)?.cloud ?: return Result.failure()
         val space = inputData.getString("space") ?: return Result.failure()
         return try {
             if (sync.flush(space)) Result.success() else Result.failure()

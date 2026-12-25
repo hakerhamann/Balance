@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.library)
     alias(libs.plugins.android)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.serialization)
 }
 android {
     namespace = "ru.balance.storage"
@@ -14,6 +15,8 @@ android {
 }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 dependencies {
+    implementation(libs.okhttp)
+    testImplementation(libs.mock)
     testImplementation(libs.junit)
     api(project(":domain"))
     implementation(libs.room)

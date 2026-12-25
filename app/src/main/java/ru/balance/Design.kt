@@ -61,3 +61,16 @@ fun Action(text: String, onClick: () -> Unit) {
 fun Link(text: String, onClick: () -> Unit) {
     TextButton(onClick) { Text(text) }
 }
+
+@Composable
+fun Caption(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+fun InfoBadge(number: Int) {
+    Box(Modifier.size(30.dp).background(Positive, androidx.compose.foundation.shape.CircleShape),
+        contentAlignment = androidx.compose.ui.Alignment.Center) {
+        Text(number.toString(), color = Color.White, style = MaterialTheme.typography.labelLarge)
+    }
+}

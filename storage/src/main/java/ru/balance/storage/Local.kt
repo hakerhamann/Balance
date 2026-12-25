@@ -35,6 +35,13 @@ abstract class Journal {
     @Delete
     abstract suspend fun ack(item: Pending)
 
+    @Query("SELECT * FROM Snapshot WHERE substr(space,1,length(:prefix))=:prefix ORDER BY space DESC LIMIT 1")
+    abstract suspend fun latestBackup(prefix: String): Snapshot?
+    @Query("DELETE FROM Snapshot WHERE space=:space")
+    abstract suspend fun remove(space: String)
+    @Query("DELETE FROM Pending WHERE space=:space")
+    abstract suspend fun clearQueue(space: String)
+
     @Transaction
     open suspend fun commit(row: Snapshot, change: Pending?) {
         check((read(row.space)?.revision ?: 0L) + 1 == row.revision)
@@ -58,7 +65,7 @@ interface BookRepository {
     suspend fun save(previous: Document, next: Book): Document
 }
 
-private class Vault {
+internal class Vault {
     private val key by lazy {
         val alias = "balance-v1"
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -83,8 +90,8 @@ private class Vault {
 }
 
 class Local(private val context: Context) : BookRepository {
-    private val db = Room.databaseBuilder(context, LocalDb::class.java, "balance.db").build()
-    private val vault = Vault()
+    internal val db = Room.databaseBuilder(context, LocalDb::class.java, "balance.db").build()
+    internal val vault = Vault()
     private val json = Json { encodeDefaults = true }
     private val themeKey = stringPreferencesKey("theme")
     val theme = context.settings.data.map { it[themeKey] ?: "Системная" }

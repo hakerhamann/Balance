@@ -1,0 +1,19 @@
+# Дополнение к официальному docker/docker-compose.yml Supabase.
+services:
+  balance-migrations:
+    profiles: [maintenance]
+    image: postgres:17-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGDATABASE: ${POSTGRES_DB:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set database password in Supabase .env}
+    volumes:
+      - ${BALANCE_ROOT:?Set BALANCE_ROOT}/supabase/migrations:/migrations:ro
+      - ${BALANCE_ROOT}/deploy/migrate.sh:/migrate.sh:ro
+    entrypoint: ["/bin/sh", "/migrate.sh"]
+    restart: "no"

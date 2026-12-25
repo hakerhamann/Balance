@@ -8,7 +8,7 @@ fun demo(today: LocalDate = LocalDate.now()): Book {
     val ivan = "Иван"
     val first = today.withDayOfMonth(1)
     val wallet = Account("Кошелёк", 740_000)
-    val main = Account("Семейная карта", 2_500_000, "Дебетовая карта")
+    val main = Account("Семейная карта", 100_000, "Дебетовая карта")
     val reserve = Account("Резерв", 5_000_000, "Накопительный счёт")
     val loan = Debt(
         "Автомобиль", 95_000_000, 53_000_000, 1490, 2_340_000,
@@ -30,16 +30,30 @@ fun demo(today: LocalDate = LocalDate.now()): Book {
     val last = first.minusMonths(1).toString()
     val start = first.toString()
     val now = today.toString()
-    val entries = listOf(
+    // Четыре предыдущих месяца добавляют 24 000 ₽ к стартовой тысяче.
+    val previous = listOf(8_600_000L, 9_300_000L, 8_100_000L, 9_800_000L)
+        .flatMapIndexed { index, income ->
+            val month = first.minusMonths(5L - index)
+            val saving = listOf(400_000L, 850_000L, 200_000L, 950_000L)[index]
+            listOf(
+                Entry(Kind.INCOME, income, main.id, month.toString(), "Зарплата", ivan),
+                Entry(Kind.EXPENSE, 3_800_000, main.id, month.plusDays(2).toString(), "Дом", anna),
+                Entry(Kind.EXPENSE, 2_500_000, main.id, month.plusDays(6).toString(), "Продукты", ivan),
+                Entry(Kind.EXPENSE, income - saving - 6_300_000, main.id,
+                    month.plusDays(16).toString(), "Прочее", anna)
+            )
+        }
+    fun day(n: Int) = minOf(first.plusDays(n.toLong()), today).toString()
+    val entries = previous + listOf(
         Entry(Kind.INCOME, 9_500_000, main.id, last, "Зарплата", ivan),
         Entry(Kind.EXPENSE, 3_800_000, main.id, last, "Дом", ivan, "Аренда"),
         Entry(Kind.EXPENSE, 2_250_000, main.id, last, "Продукты", anna),
         Entry(Kind.EXPENSE, 430_000, main.id, last, "Отдых", anna, "Концерт", true),
         Entry(Kind.INCOME, 9_000_000, main.id, start, "Зарплата", anna),
-        Entry(Kind.INCOME, 9_500_000, main.id, start, "Зарплата", ivan),
-        Entry(Kind.PAYMENT, 2_340_000, main.id, start, "Кредит", ivan, debtId = loan.id, interest = 658_083),
-        Entry(Kind.EXPENSE, 3_800_000, main.id, start, "Дом", anna, "Аренда"),
-        Entry(Kind.EXPENSE, 530_000, main.id, start, "Транспорт", ivan, "Бензин"),
+        Entry(Kind.INCOME, 9_500_000, main.id, day(12), "Зарплата", ivan),
+        Entry(Kind.PAYMENT, 2_340_000, main.id, day(14), "Кредит", ivan, debtId = loan.id, interest = 658_083),
+        Entry(Kind.EXPENSE, 3_800_000, main.id, day(4), "Дом", anna, "Аренда"),
+        Entry(Kind.EXPENSE, 530_000, main.id, day(9), "Транспорт", ivan, "Бензин"),
         Entry(Kind.EXPENSE, 846_000, "", now, "Продукты", anna, "Супермаркет", debtId = card.id),
         Entry(Kind.EXPENSE, 185_000, wallet.id, now, "Отдых", ivan, "Кафе", true)
     )

@@ -15,6 +15,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ru.balance.domain.money
+import ru.balance.domain.Book
 import ru.balance.storage.Document
 
 @Composable
@@ -27,13 +32,14 @@ fun Avatar(initials: String, click: () -> Unit) {
 @Composable
 fun Welcome(vm: BalanceModel, busy: Boolean) {
     var page by rememberSaveable { mutableStateOf("Баланс") }
-    val start = page == "Баланс"
-    BackHandler(!start) { page = "Баланс" }
+    val signed by vm.cloud.signedIn.collectAsStateWithLifecycle()
+    val start = page == "Баланс" && !signed
+    BackHandler(!start && !signed) { page = "Баланс" }
     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Spacer(Modifier.height(44.dp))
         Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-        Text(page, style = MaterialTheme.typography.headlineLarge)
+        Text(if (signed) "Мы вместе" else page, style = MaterialTheme.typography.headlineLarge)
         if (start) {
             Text("Семейный бюджет, счета и план погашения долгов")
             Panel {
@@ -47,29 +53,79 @@ fun Welcome(vm: BalanceModel, busy: Boolean) {
                 Action("Открыть локально") { if (!busy) vm.open("personal") }
             }
             Link("Профиль и доступ") { page = "Профиль и доступ" }
-        } else {
+        } else if (signed) {
+            var name by remember { mutableStateOf("") }
+            var code by remember { mutableStateOf("") }
             Panel {
-                Text("Облачный сервер не подключён. В этой версии доступны только локальные записи.")
-                if (page == "Профиль и доступ") {
-                    listOf("Вход","Регистрация","Восстановление доступа","Создать семью","Присоединиться к семье").forEach {
-                        label -> Link(label) { page = label }
-                    }
-                } else {
-                    val join = page == "Присоединиться к семье"
-                    val create = page == "Создать семью"
-                    var value by remember { mutableStateOf("") }
-                    val valid = when {
-                        join -> value.length >= 6
-                        create -> value.length >= 2
-                        else -> android.util.Patterns.EMAIL_ADDRESS.matcher(value).matches()
-                    }
-                    OutlinedTextField(value, { value = it.take(128) }, isError = value.isNotEmpty() && !valid,
-                        label = { Text(if (join) "Код приглашения" else if (create) "Название семьи" else "Электронная почта") })
-                    Text("Проверка формата на устройстве. Отправка недоступна.")
-                    Button({}, enabled = false) { Text(page) }
+                Title("Создать семью")
+                OutlinedTextField(name, { name = it.take(60) }, label = { Text("Название семьи") })
+                Button({ vm.network { vm.cloud.connect(name.trim(), false) } }, enabled = name.isNotBlank()) { Text("Создать") }
+            }
+            Panel {
+                Title("Присоединиться к семье")
+                OutlinedTextField(code, { code = it.trim() }, label = { Text("Код приглашения") })
+                Button({ vm.network { vm.cloud.connect(code, true) } }, enabled = code.length == 36) { Text("Присоединиться") }
+            }
+            Link("Проверить подключение") { vm.network { vm.cloud.resume() } }
+            Link("Выйти") { vm.network { vm.cloud.logout() } }
+        } else if (BuildConfig.SUPABASE_URL.isEmpty()) {
+            Panel {
+                Title("Автономная версия")
+                Text("Семейный сервер не подключён. Ведите бюджет на этом устройстве или откройте демо.")
+                Link("К выбору режима") { page = "Баланс" }
+            }
+        } else {
+            var email by remember { mutableStateOf("") }
+            var password by remember { mutableStateOf("") }
+            var mode by remember { mutableStateOf("Вход") }
+            val recovery = mode == "Восстановление"
+            Panel {
+                Title(mode)
+                OutlinedTextField(email, { email = it.trim() }, singleLine = true, label = { Text("Электронная почта") })
+                if (!recovery) OutlinedTextField(password, { password = it }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), label = { Text("Пароль") })
+                val valid = android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches() && (recovery || password.length >= 6)
+                Button({
+                    val secret = password
+                    password = ""
+                    vm.network { vm.notice(vm.cloud.authenticate(email, secret, mode)) }
+                }, enabled = valid && !busy) { Text(if (recovery) "Запросить письмо" else mode) }
+                listOf("Вход","Регистрация","Восстановление").filterNot { it == mode }.forEach { label ->
+                    Link(label) { mode = label }
                 }
             }
             Link("К выбору режима") { page = "Баланс" }
+        }
+    }
+}
+
+@Composable
+private fun SharedFamily(vm: BalanceModel) {
+    val conflict by vm.cloud.conflicting.collectAsStateWithLifecycle()
+    var invitation by remember { mutableStateOf("") }
+    var backup by remember { mutableStateOf<Book?>(null) }
+    Panel {
+        Title("Семейное пространство")
+        Text("Код действует 24 часа и подходит для одного подключения. Повторный выпуск отменяет старый код.")
+        if (vm.cloud.slot == 1) Link("Пригласить участника") { vm.network { invitation = vm.cloud.invite() } }
+        if (invitation.isNotEmpty()) SelectionContainer { Text(invitation) }
+        Link("Проверить обновления") { vm.network { vm.cloud.document.value?.let { vm.cloud.flush(it.space) } } }
+    }
+    Panel {
+        if (conflict) {
+            Title("Одновременное изменение")
+            Text("Отправка остановлена. Можно сохранить локальную копию и открыть серверную версию. Перенесите недостающие записи вручную.")
+            Action("Архивировать и открыть серверную книгу") { vm.network { vm.cloud.archiveConflict() } }
+        }
+        Link("Посмотреть архив конфликта") { vm.network {
+            backup = vm.cloud.backup()
+            if (backup == null) vm.notice("Архив пуст")
+        } }
+        backup?.let { b ->
+            Title("Архив · только чтение")
+            b.accounts.forEach { Text(it.name + " · " + money(b.balance(it))) }
+            b.debts.forEach { Text(it.name + " · " + money(b.remaining(it))) }
+            b.entries.forEach { Text(it.date + " · " + it.category + " · " + money(it.amount) + if (it.cancelled) " · отменено" else "") }
         }
     }
 }
@@ -104,7 +160,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
                 Item(Icons.Outlined.Notifications,"Уведомления") { go("alerts") }
                 Item(Icons.Outlined.Settings,"Настройки") { go("settings") }
             }
-            Link("Сменить режим") { vm.leave() }
+            if (doc.shared) Link("Выйти из аккаунта") { vm.network { vm.cloud.logout() } } else Link("Сменить режим") { vm.leave() }
         }
         "settings" -> Panel {
             Item(Icons.Outlined.Person,"Профиль и доступ") { go("profile") }
@@ -139,7 +195,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Avatar(name.take(1)) { go("profile") }
                         Title(name)
-                        Text(if (index == 0) "Владелец" else "Участник")
+                        Text(if (doc.shared) (if (index + 1 == vm.cloud.slot) "Мой профиль" else "Второй профиль") else if (index == 0) "Владелец" else "Участник")
                     }
                 }
             }
@@ -147,8 +203,9 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
                 Item(Icons.Outlined.People,"Общий бюджет") { go("budget") }
                 Item(Icons.Outlined.Notifications,"Уведомления") { go("alerts") }
                 Item(Icons.Outlined.Person,"Профиль и доступ") { go("profile") }
-                Text("Синхронизация, приглашения и согласование покупок требуют подключения сервера.")
+                if (!doc.shared) Text("Синхронизация, приглашения и согласование покупок требуют подключения сервера.")
             }
+            if (doc.shared) SharedFamily(vm)
             Panel {
                 Title("Последние операции")
                 if (book.entries.isEmpty()) Text("Здесь появятся записи участников")
@@ -157,7 +214,11 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
                 }
             }
         }
-        "profile" -> Panel {
+        "profile" -> if (doc.shared) Panel {
+            Title("Семейная книга · версия ${doc.revision}")
+            Text("Перед выходом дождитесь отправки всех операций.")
+            Action("Выйти из аккаунта") { vm.network { vm.cloud.logout() } }
+        } else Panel {
             Title(if (demo) "Демонстрационное пространство" else "Локальное пространство")
             Text("Версия данных · ${doc.revision}")
             Text("Смена режима сохраняет записи на этом устройстве.")
@@ -165,6 +226,6 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "security" -> Panel { Text("Локальная книга защищена ключом Android Keystore. Биометрическая блокировка пока недоступна. Настройте блокировку устройства.") }
         "export" -> Panel { Text("Экспорт и восстановление пока недоступны. Удаление приложения приведёт к потере локальных записей.") }
-        "about" -> Panel { Title("Баланс · 0.1"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
+        "about" -> Panel { Title("Баланс · 0.2"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
     }
 }

@@ -6,6 +6,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -20,6 +22,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import ru.balance.domain.*
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -33,13 +38,13 @@ private val negative @Composable get() = MaterialTheme.colorScheme.error
 private val primary @Composable get() = MaterialTheme.colorScheme.primary
 
 private fun Long.rub() = money(this)
-private fun Long.input() = BigDecimal.valueOf(this, 2).stripTrailingZeros().toPlainString()
+private fun Long.input() = BigDecimal.valueOf(this, 2).stripTrailingZeros().toPlainString().replace('.', ',')
 private fun String.amount() = parseMoney(this)
 private fun String.date() = runCatching { LocalDate.parse(this) }.getOrNull()
 private fun String.pretty() = date()?.format(DateTimeFormatter.ofPattern("d MMM yyyy", ru)) ?: this
 
 private fun percent(a: Long, b: Long): String =
-    if (b <= 0) "—" else a.toBigDecimal().movePointRight(2).divide(b.toBigDecimal(), 1, RoundingMode.HALF_UP).toPlainString() + " %"
+    if (b <= 0) "—" else a.toBigDecimal().movePointRight(2).divide(b.toBigDecimal(), 1, RoundingMode.HALF_UP).toPlainString().replace('.', ',') + " %"
 
 @Composable
 private fun field(label: String, initial: String = "", numeric: Boolean = false): String {
@@ -132,7 +137,7 @@ private fun List<Entry>.during(m: YearMonth) = filter { it.date.startsWith(m.toS
 private fun List<Entry>.impulse() = filter { it.spontaneous && it.kind == Kind.EXPENSE }
 
 @Composable
-fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)->Unit, back:()->Unit) = with(book) {
+fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)->Unit, back:()->Unit, slot:Int = 1) = with(book) {
     val page = route.substringBefore(':')
     val id = route.substringAfter(':', "")
     val debt = debts.find { it.id == id }
@@ -145,34 +150,65 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
         "home" -> {
             val m = monthPicker()
             val list = active.during(m)
+            val change = remember(book, m) {
+                val before = book.copy(entries = active.filter { it.date < m.atDay(1).toString() })
+                before.copy(entries = before.entries + list).cash - before.cash
+            }
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { total("Общий баланс", cash) }
-                    balanceLine(book)
+                    Text("Общий баланс", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    val ink = if (change >= 0) positive else negative
+                    Text((if (change >= 0) "↗ +" else "↘ ") + change.rub(),
+                        Modifier.background(ink.copy(alpha = .09f), MaterialTheme.shapes.small)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        fontWeight = FontWeight.Bold, color = ink)
                 }
-                HorizontalDivider()
-                Row {
-                    Column(Modifier.weight(1f)) {
-                        Text("↗  Доходы", color = positive, style = MaterialTheme.typography.bodyMedium)
-                        Text(list.income().rub(), fontWeight = FontWeight.Bold)
+                Text(cash.rub(), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                balanceLine(book, m)
+            }
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    listOf("Доходы" to list.income(), "Расходы" to list.expenses()).forEachIndexed { index, pair ->
+                        if (index == 1) VerticalDivider(Modifier.height(36.dp).padding(horizontal = 8.dp))
+                        val ink = if (index == 0) positive else negative
+                        Icon(if (index == 0) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
+                            null, Modifier.background(ink.copy(alpha=.1f), CircleShape).padding(5.dp).size(20.dp), tint = ink)
+                        Spacer(Modifier.width(6.dp))
+                        Column(Modifier.weight(1f)) {
+                            Caption(pair.first)
+                            Title(pair.second.rub())
+                        }
                     }
-                    Column(Modifier.weight(1f)) {
-                        Text("↘  Расходы", color = negative, style = MaterialTheme.typography.bodyMedium)
-                        Text(list.expenses().rub(), fontWeight = FontWeight.Bold)
+                }
+            }
+            Panel {
+                val initial = debts.sumOf { if (it.card) remaining(it) else it.initial }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
+                    Title("Остаток долгов")
+                    Title(totalDebt.rub())
+                }
+                progress(initial-totalDebt, initial, positive)
+                Caption("Погашено " + percent((initial-totalDebt).coerceAtLeast(0), initial))
+            }
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ближайшие платежи", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Link("Смотреть все") { go("calendar") }
+                }
+                if (openDebts.isEmpty()) Caption("Нет предстоящих платежей")
+                openDebts.sortedBy { it.due }.take(3).forEach { debt ->
+                    val due = LocalDate.parse(debt.due)
+                    val color = if (debt.due < today) negative else MaterialTheme.colorScheme.onSurface
+                    Row(Modifier.fillMaxWidth().clickable { go("debt:" + debt.id) }.padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.CalendarToday, null, Modifier.size(17.dp), tint = color)
+                        Text(due.format(DateTimeFormatter.ofPattern("d MMM",ru)), color = color, style = MaterialTheme.typography.bodyMedium)
+                        Text(debt.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(debt.payment.rub(), fontWeight = FontWeight.Bold)
                     }
                 }
             }
             Action("＋  Добавить операцию") { go("entry") }
-            Panel {
-                val initial = debts.sumOf { if (it.card) remaining(it) else it.initial }
-                metric("Остаток долгов", totalDebt.rub())
-                progress(initial-totalDebt, initial, positive)
-                metric("Погашено", percent((initial-totalDebt).coerceAtLeast(0), initial))
-                Link("Календарь платежей") { go("calendar") }
-                openDebts.sortedBy { it.due }.take(3).forEach {
-                    metric(it.name + " · " + it.due.pretty(), it.payment.rub(), if(it.due < today) negative else primary)
-                }
-            }
             Panel {
                 Title("Совет")
                 Text(when {
@@ -263,50 +299,9 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
                 finish(copy(incomePlan=plan!!,limits=if(limit==0L) limits-category else limits+(category to limit!!)))
             }
         }
-        "entry","pay","early" -> operation(debt,finish,go)
+        "entry","pay","early" -> operation(debt,finish,go,slot)
         "expenses","analytics","spontaneous" -> report(page,save,go)
-        "debts" -> {
-            Panel {
-                total("Общая задолженность",totalDebt)
-                metric("Средневзвешенная ставка",weightedRate.toLong().input()+" %")
-                Link("План погашения") { go("plan") }
-                Link("Календарь") { go("calendar") }
-            }
-            Action("Добавить долг") { go("addDebt") }
-            val filter = chips(listOf("Все","Кредиты","Карты","Займы"))
-            Text("Сортировка")
-            val list = when(chips(listOf("По дате","По ставке","По остатку","По приоритету"))) {
-                1 -> debts.sortedByDescending { it.rate }
-                2 -> debts.sortedByDescending { remaining(it) }
-                3 -> (plan(Strategy.AVALANCHE)?.order.orEmpty()+debts).distinct()
-                else -> debts.sortedBy { it.due }
-            }
-            list.filter { when(filter) {
-                1 -> !it.card && it.type!="Заём"
-                2 -> it.card
-                3 -> it.type=="Заём"
-                else -> true
-            } }.forEach {
-                Panel {
-                    Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        val symbol = when {
-                            it.card -> Icons.Rounded.CreditCard
-                            it.type=="Автокредит" -> Icons.Rounded.DirectionsCar
-                            it.type=="Ипотека" -> Icons.Rounded.Home
-                            else -> Icons.Rounded.AccountBalance
-                        }
-                        Icon(symbol, null, Modifier.background(primary.copy(alpha=.1f),CircleShape).padding(10.dp), tint=primary)
-                        Column(Modifier.weight(1f)) { metric(it.name,remaining(it).rub()) }
-                    }
-                    if(it.card) {
-                        progress(remaining(it),it.limit)
-                        metric("Использовано",percent(remaining(it),it.limit))
-                    } else progress(it.initial-remaining(it),it.initial)
-                    metric(it.type,it.rate.toLong().input()+" %")
-                    Link("Платёж · "+it.due.pretty()) { go("debt:"+it.id) }
-                }
-            }
-        }
+        "debts" -> debtList(go)
         "addDebt","editDebt" -> debtForm(debt,finish)
         "debt" -> if(debt!=null) detail(debt,go,save)
         "plan","calculator" -> forecast(page,go)
@@ -360,7 +355,7 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
 }
 
 @Composable
-private fun Book.operation(target: Debt?, finish:(Book)->Unit, go:(String)->Unit) {
+private fun Book.operation(target: Debt?, finish:(Book)->Unit, go:(String)->Unit, slot:Int) {
     val kind = if(target==null) kinds.keys.elementAt(chips(kinds.values.toList())) else Kind.PAYMENT
     val amount = field(if(kind==Kind.ADJUSTMENT) "Изменение (+/−), ₽" else "Сумма, ₽", numeric=kind!=Kind.ADJUSTMENT).amount()
     val purchase = kind==Kind.EXPENSE || kind==Kind.REFUND
@@ -395,7 +390,7 @@ private fun Book.operation(target: Debt?, finish:(Book)->Unit, go:(String)->Unit
     if(kind==Kind.PAYMENT) Text("После платежа обновите ближайшую дату в карточке долга по данным банка.")
     val interest = if(kind==Kind.PAYMENT) field("В том числе проценты, ₽","0",true).amount() else 0L
     val spontaneous = kind==Kind.EXPENSE && toggle("Незапланированная покупка")
-    val who = people[chips(people)]
+    val who = people[chips(people, slot - 1)]
     val date = field("Дата", LocalDate.now().toString())
     val comment = field("Комментарий")
     val uuid = rememberSaveable { java.util.UUID.randomUUID().toString() }
@@ -414,12 +409,12 @@ private fun Book.operation(target: Debt?, finish:(Book)->Unit, go:(String)->Unit
 }
 
 @Composable
-private fun Book.history(list: List<Entry>, save: (Book)->Unit) {
-    Title("История операций")
+private fun Book.history(list: List<Entry>, save: (Book)->Unit, heading: String = "История операций") {
+    Title(heading)
     if(list.isEmpty()) Text("Нет операций за этот период")
     var selected by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf(false) }
-    list.sortedByDescending { it.date }.forEach { e ->
+    list.asReversed().sortedByDescending { it.date }.forEach { e ->
         Column(Modifier.fillMaxWidth().clickable { selected=e.id; error=false }.padding(vertical=6.dp)) {
             metric(e.category, e.amount.rub(), if(e.kind==Kind.INCOME || e.kind==Kind.REFUND) positive else MaterialTheme.colorScheme.onSurface)
             Text(listOf(e.date.pretty(),e.member,kinds.getValue(e.kind)).joinToString(" · "),style=MaterialTheme.typography.bodySmall)
@@ -452,41 +447,72 @@ private fun Book.history(list: List<Entry>, save: (Book)->Unit) {
 }
 
 @Composable
-private fun breakdown(rows: List<Entry>) {
-    val totals = rows.groupBy { it.category }.mapValues { it.value.expenses() }.filterValues { it>0 }
-        .toList().sortedByDescending { it.second }
+private fun breakdown(rows: List<Entry>, centerTotal: Boolean = false) {
+    val totals = rows.groupBy { it.category }.mapValues { it.value.expenses() }
+        .filterValues { it > 0 }.toList().sortedByDescending { it.second }
     val sum = totals.sumOf { it.second }
-    if(sum<=0) return
-    val colors = listOf(primary,positive,Color(0xFFFFB540),Color(0xFF9372E8),Color(0xFFEA767D),Color(0xFF74CBDE))
-    Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(18.dp)) {
-        Canvas(Modifier.size(96.dp).padding(8.dp)) {
-            var start = -90f
-            totals.forEachIndexed { index, (_,amount) ->
-                val degrees = 360f*amount/sum
-                drawArc(colors[index%colors.size],start,degrees,false,style=androidx.compose.ui.graphics.drawscope.Stroke(15.dp.toPx()))
-                start+=degrees
-            }
-        }
-        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            totals.forEachIndexed { index,(name,value) ->
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(colors[index%colors.size]))
-                    Text(name,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                    Text(percent(value,sum),style=MaterialTheme.typography.bodySmall)
+    val net = rows.expenses()
+    if(sum <= 0) {
+        if(centerTotal) total("Расходы", net)
+        return
+    }
+    val colors = listOf(primary, positive, Color(0xFFFFB540), Color(0xFF9372E8), Color(0xFFEA767D), Color(0xFF74CBDE))
+    val segments = if (totals.size <= colors.size) totals else
+        totals.take(5) + ("Остальные" to totals.drop(5).sumOf { it.second })
+    val label = net.rub()
+    val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    val inRing = centerTotal && label.length * fontScale <= 11
+    if(centerTotal && !inRing) total("Расходы", net)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 275.dp || fontScale > 1.25f
+        val ring: @Composable () -> Unit = {
+            Box(Modifier.size(if (compact) 158.dp else 134.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize().padding(9.dp)) {
+                    var start = -90f
+                    segments.forEachIndexed { index, (_,amount) ->
+                        val degrees = 360f * amount / sum
+                        val gap = if (segments.size == 1) 0f else minOf(1.5f, degrees / 5)
+                        drawArc(colors[index], start, degrees-gap, false, style = Stroke(16.dp.toPx()))
+                        start += degrees
+                    }
+                }
+                if(inRing) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Caption("Расходы")
+                    Text(label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
+        val legend: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                segments.forEachIndexed { index,(name,value) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(9.dp).clip(CircleShape).background(colors[index]))
+                        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Text(percent(value,sum), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+        if(compact) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ring()
+            legend()
+        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            ring()
+            Box(Modifier.weight(1f)) { legend() }
+        }
     }
+    if (sum != net) Caption("Доли рассчитаны по категориям с положительными расходами. Итог учитывает все возвраты.")
 }
 
 @Composable
 private fun Book.report(page:String, save:(Book)->Unit, go:(String)->Unit) {
+    val tab = if(page=="analytics") chips(listOf("Расходы","Доходы","Долги","Баланс")) else 0
     val m = monthPicker()
     val impulse = page=="spontaneous"
-    val tab = if(page=="analytics") chips(listOf("Расходы","Доходы","Долги","Баланс")) else 0
-    val who = chips(listOf("Вместе")+people)
-    val filter = if(page=="expenses") chips(listOf("Все категории")+categories) else 0
-    val query = if(page=="expenses") field("Поиск") else ""
+    var filters by rememberSaveable { mutableStateOf(false) }
+    val who = if(page != "expenses" || filters) chips(listOf("Вместе")+people) else 0
+    val filter = if(page=="expenses" && filters) chips(listOf("Все категории")+categories) else 0
+    val query = if(page=="expenses" && filters) field("Поиск") else ""
     val all = active.filter {
         (who==0 || it.member==people[who-1]) && (filter==0 || it.category==categories[filter-1]) &&
             (it.comment+" "+it.category+" "+it.member).contains(query,true)
@@ -507,10 +533,10 @@ private fun Book.report(page:String, save:(Book)->Unit, go:(String)->Unit) {
         }
     }
     Panel {
-        total(if(impulse) "Незапланированные покупки" else listOf("Расходы","Доходы","Платежи по долгам","Изменение собственных средств")[tab],value(m))
+        if (page != "expenses") total(if(impulse) "Незапланированные покупки" else listOf("Расходы","Доходы","Платежи по долгам","Изменение собственных средств")[tab],value(m))
         if(impulse) metric("Доля расходов",percent(value(m),all.during(m).expenses()))
         if(page!="expenses") metric("Предыдущий месяц",value(m.minusMonths(1)).rub())
-        if(tab==0) breakdown(list)
+        if(tab==0 && page!="analytics") breakdown(list, centerTotal = page=="expenses")
         if(tab==2) {
             metric("Долговая нагрузка по платежам",percent(value(m),list.income()))
             if(who==0) {
@@ -524,8 +550,23 @@ private fun Book.report(page:String, save:(Book)->Unit, go:(String)->Unit) {
         if(tab==3 && who==0) Text("При повторении месяца через 30 дней на счетах семьи будет ориентировочно "+(cash+value(m)).rub())
     }
     if(page=="expenses") {
-        Action("Добавить расход") { go("entry") }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) { Action("Добавить расход") { go("entry") } }
+            IconButton({ filters = !filters }, Modifier.background(MaterialTheme.colorScheme.surface, CircleShape)) {
+                Icon(if(filters) Icons.Rounded.Close else Icons.Rounded.Tune,
+                    if(filters) "Сбросить фильтры" else "Поиск и фильтры", tint = primary)
+            }
+        }
+        var showAll by rememberSaveable { mutableStateOf(false) }
+        Panel {
+            val recent = list.filter { it.kind == Kind.EXPENSE || it.kind == Kind.REFUND }
+                .asReversed().sortedByDescending { it.date }.take(5).asReversed()
+            if(showAll) history(list, save) else history(recent, save, "Последние траты")
+            Link(if(showAll) "Только последние траты" else "Все операции за месяц") { showAll = !showAll }
+        }
         Link("Спонтанные покупки") { go("spontaneous") }
+        return
     } else {
         Panel {
             Title(if(impulse) "По месяцам" else "Доходы и расходы")
@@ -544,6 +585,12 @@ private fun Book.report(page:String, save:(Book)->Unit, go:(String)->Unit) {
                 }
             }
             if(!impulse) metric("Доходы · зелёный","Расходы · синий")
+        }
+        if (page == "analytics" && tab == 0) {
+            Panel {
+                Title("Структура расходов")
+                breakdown(list)
+            }
         }
         if(impulse) Link("Изменить лимит в бюджете") { go("budget") }
     }
@@ -645,7 +692,6 @@ private fun Book.forecast(page:String,go:(String)->Unit) {
     }
     Text("Предварительная оценка без комиссий, страховок и льгот. Проценты начисляются ежемесячно.")
     if(page=="plan") {
-        Link("Калькулятор досрочного погашения") { go("calculator") }
         val strategy = Strategy.entries[chips(listOf("Лавина","Снежный ком","Вручную","Комбинация"))]
         val extra = field("Дополнительно в месяц, ₽","0",true).amount()
         var ids by rememberSaveable { mutableStateOf(openDebts.joinToString(",") { it.id }) }
@@ -661,13 +707,29 @@ private fun Book.forecast(page:String,go:(String)->Unit) {
         if(baseline==null || result==null) Text("Уточните платежи и сумму взноса",color=negative)
         else Panel {
             Title("Порядок досрочных взносов")
-            result.order.forEachIndexed { index,d -> metric("${index+1}. ${d.name}",remaining(d).rub()) }
+            result.order.forEachIndexed { index, d ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    InfoBadge(index + 1)
+                    Column(Modifier.weight(1f)) {
+                        metric(d.name, remaining(d).rub())
+                        Caption(d.type + " · " + d.rate.toLong().input() + " %")
+                    }
+                }
+            }
             HorizontalDivider()
             metric("Без доплат",baseline.end.pretty())
             metric("С доплатами",result.end.pretty())
             metric("Итого процентов",result.interest.rub())
-            metric("Экономия",(baseline.interest-result.interest).rub(),positive)
+            val savings = baseline.interest - result.interest
+            val accent = if (savings < 0L) negative else positive
+            Surface(shape = MaterialTheme.shapes.medium, color = accent.copy(alpha = .09f)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Caption("Экономия на процентах")
+                    Text(savings.rub(), style = MaterialTheme.typography.headlineSmall, color = accent)
+                }
+            }
         }
+        Link("Калькулятор досрочного погашения") { go("calculator") }
     } else {
         val d = openDebts[chips(openDebts.map { it.name })]
         val amount = field("Разовый взнос, ₽",numeric=true).amount()
@@ -694,18 +756,20 @@ private fun Book.forecast(page:String,go:(String)->Unit) {
     }
 }
 
-/** Собственные средства на конец последних семи дней, включая сегодня. */
+/** Собственные средства на начало месяца и конец каждого прошедшего дня. */
 @Composable
-private fun balanceLine(book: Book) {
+private fun balanceLine(book: Book, period: YearMonth) {
     val today = LocalDate.now()
-    val values = remember(book,today) {
-        (6 downTo 0).map { day ->
-            val cutoff = today.minusDays(day.toLong()).toString()
+    val values = remember(book,today,period) {
+        val first = period.atDay(1)
+        val count = minOf(period.atEndOfMonth(), today).toEpochDay() - first.toEpochDay() + 1
+        (0L..count.coerceAtLeast(1)).map { day ->
+            val cutoff = first.plusDays(day - 1).toString()
             book.copy(entries=book.active.filter { it.date <= cutoff }).cash
         }
     }
     val color = if(values.last() >= values.first()) positive else negative
-    Canvas(Modifier.width(90.dp).height(44.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(28.dp)) {
         val low = values.min()
         val range = values.max()-low
         val path = Path()
@@ -725,4 +789,89 @@ private fun balanceLine(book: Book) {
         path.close()
         drawPath(path,Brush.verticalGradient(listOf(color.copy(alpha=.2f),Color.Transparent)))
     }
+}
+
+@Composable
+private fun Book.debtList(go: (String) -> Unit) {
+    val filter = chips(listOf("Все", "Кредиты", "Карты", "Займы"))
+    var sorting by rememberSaveable { mutableIntStateOf(0) }
+    var expanded by remember { mutableStateOf(false) }
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1.7f)) {
+                Caption("Общая задолженность")
+                Text(totalDebt.rub(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.weight(1f)) {
+                Caption("Ср. ставка")
+                Title(weightedRate.toLong().input()+" %")
+            }
+            Box {
+                IconButton({ expanded = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Сортировка", tint = primary) }
+                DropdownMenu(expanded, { expanded = false }) {
+                    listOf("По дате", "По ставке", "По остатку", "По приоритету").forEachIndexed { index, text ->
+                        DropdownMenuItem(
+                            text = { Text(text, color = if(sorting == index) primary else MaterialTheme.colorScheme.onSurface) },
+                            onClick = { sorting = index; expanded = false }
+                        )
+                    }
+                }
+            }
+        }
+    }
+    val visible = remember(this, filter, sorting) {
+        val sorted = when(sorting) {
+            1 -> debts.sortedByDescending { it.rate }
+            2 -> debts.sortedByDescending { remaining(it) }
+            3 -> (plan(Strategy.AVALANCHE)?.order.orEmpty() + debts).distinct()
+            else -> debts.sortedBy { it.due }
+        }
+        sorted.filter { when(filter) {
+            1 -> !it.card && it.type != "Заём"
+            2 -> it.card
+            3 -> it.type == "Заём"
+            else -> true
+        } }
+    }
+    if (visible.isEmpty()) Caption("В этой группе нет долгов")
+    else Panel {
+        visible.forEachIndexed { index, d ->
+            if(index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
+            val balance = remaining(d)
+            val color = if (d.card) Color(0xFF9363D8) else primary
+            val symbol = when {
+                d.card -> Icons.Rounded.CreditCard
+                d.type == "Автокредит" -> Icons.Rounded.DirectionsCar
+                d.type == "Ипотека" -> Icons.Rounded.Home
+                else -> Icons.Rounded.AccountBalance
+            }
+            Row(Modifier.fillMaxWidth().clickable { go("debt:"+d.id) }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(symbol, d.type, Modifier.background(color.copy(alpha=.12f), CircleShape).padding(10.dp), tint=color)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(d.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(balance.rub(), fontWeight = FontWeight.Bold)
+                    }
+                    val amount = if(d.card) balance else d.initial - balance
+                    val limit = if(d.card) d.limit else d.initial
+                    val label = if(d.card) "Использовано" else "Погашено"
+                    Box(Modifier.semantics { contentDescription = label + " " + percent(amount, limit) }) {
+                        progress(amount, limit, color)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Caption(if(balance == 0L) "Нет долга" else "Платёж " + d.due.pretty())
+                        Caption(d.rate.toLong().input()+" %")
+                    }
+                }
+            }
+        }
+    }
+    Action("Добавить долг") { go("addDebt") }
+    OutlinedButton({ go("plan") }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium) {
+        Icon(Icons.AutoMirrored.Rounded.TrendingDown, null)
+        Spacer(Modifier.width(8.dp))
+        Text("План погашения")
+    }
+    Link("Календарь платежей") { go("calendar") }
 }

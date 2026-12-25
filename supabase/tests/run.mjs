@@ -9,6 +9,7 @@ try {
     await db.exec(`
         create role authenticated;
         create role anon;
+        create publication supabase_realtime;
         create schema auth;
         create table auth.users(id uuid primary key);
         create function auth.uid() returns uuid language sql as $$
@@ -17,7 +18,7 @@ try {
         grant usage on schema auth to authenticated;
     `)
     const migrations = readdirSync(root + "migrations").filter(f => f.endsWith(".sql")).sort()
-    for (const file of [...migrations.map(f => "migrations/" + f), "tests/ledger.sql"]) {
+    for (const file of [...migrations.map(f => "migrations/" + f), "tests/ledger.sql", "tests/family.sql"]) {
         await db.exec(readFileSync(root + file, "utf8"))
         console.log("Пройдено", file)
     }

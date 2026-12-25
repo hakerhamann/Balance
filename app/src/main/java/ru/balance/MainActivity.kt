@@ -27,6 +27,11 @@ import kotlinx.coroutines.flow.*
 import ru.balance.domain.Book
 import ru.balance.storage.*
 
+class BalanceApp : Application(), SyncProvider {
+    val local by lazy { Local(this) }
+    override val cloud by lazy { Cloud(this, local, BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_PUBLISHABLE_KEY) }
+}
+
 class MainActivity : ComponentActivity() {
     private val vm by viewModels<BalanceModel>()
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,7 +43,17 @@ class MainActivity : ComponentActivity() {
             val theme by vm.theme.collectAsStateWithLifecycle("Системная")
             BalanceTheme(theme) {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                    val doc = state.doc
+                    val family by vm.cloud.document.collectAsStateWithLifecycle()
+                    val doc = state.doc ?: family
+                    DisposableEffect(doc?.space) {
+                        if (doc?.space == "demo") window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        onDispose { window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+                    }
+                    LaunchedEffect(doc?.space) {
+                        if (doc?.shared == true) vm.cloud.listen(doc.space)
+                    }
+                    if (state.notice.isNotEmpty()) AlertDialog(onDismissRequest = vm::dismiss,
+                        text = { Text(state.notice) }, confirmButton = { TextButton(vm::dismiss) { Text("Понятно") } })
                     if (doc == null) Welcome(vm, state.busy)
                     else key(doc.space) { Workspace(doc, vm, theme) }
                     if (state.busy) Box(Modifier.fillMaxSize().clickable(enabled = true) {}, Alignment.Center) {
@@ -55,15 +70,40 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-data class ScreenState(val doc: Document? = null, val busy: Boolean = false, val failed: Boolean = false)
+data class ScreenState(val doc: Document? = null, val busy: Boolean = false, val failed: Boolean = false, val notice: String = "")
+val Document.shared get() = space.startsWith("cloud:")
 
 class BalanceModel(app: Application, private val handle: SavedStateHandle) : AndroidViewModel(app) {
-    private val local = Local(app)
+    private val local = (app as BalanceApp).local
+    val cloud = (app as BalanceApp).cloud
     private val repository: BookRepository = local
     private val mutable = MutableStateFlow(ScreenState())
     val state = mutable.asStateFlow()
     val theme = local.theme
-    init { handle.get<String>("space")?.let { open(it) } }
+    init {
+        val space = handle.get<String>("space")
+        if (space != null) open(space) else network { cloud.resume() }
+    }
+
+    fun dismiss() { mutable.update { it.copy(notice = "") } }
+    fun network(action: suspend () -> Unit) {
+        if (mutable.value.busy) return
+        mutable.update { it.copy(busy = true) }
+        viewModelScope.launch {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                val reason = when (e) {
+                    is SupabaseException -> "Проверьте данные, права и миграции сервера (код ${e.status})."
+                    is java.io.IOException -> "Сервер недоступен. Проверьте адрес и соединение."
+                    is IllegalStateException -> "Версия изменилась или остались неотправленные записи. Проверьте синхронизацию."
+                    else -> "Проверьте введённые данные и доступ к серверу."
+                }
+                mutable.update { it.copy(notice = reason) }
+            } finally { mutable.update { it.copy(busy = false) } }
+        }
+    }
+    fun notice(message: String) { mutable.update { it.copy(notice = message) } }
 
     private fun runChange(action: suspend () -> Document?) {
         if (mutable.value.busy) return
@@ -78,7 +118,10 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
         }
     }
     fun open(space: String) = runChange { repository.open(space) }
-    fun save(doc: Document, book: Book) = runChange { repository.save(doc, book) }
+    fun save(doc: Document, book: Book) {
+        if (doc.shared) network { cloud.save(doc, book) }
+        else runChange { repository.save(doc, book) }
+    }
     fun changeTheme(value: String) = runChange { local.setTheme(value); mutable.value.doc }
     fun leave() {
         if (!mutable.value.busy) {
@@ -86,7 +129,7 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
             mutable.value = ScreenState()
         }
     }
-    override fun onCleared() = local.close()
+
 }
 
 private data class Tab(val path: String, val label: String, val image: ImageVector)
@@ -110,17 +153,17 @@ private val titles = tabs.associate { it.path to it.label } + mapOf(
 )
 
 @Composable
-private fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
+internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val holder = rememberSaveableStateHolder()
     Scaffold(bottomBar = {
-        NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+        NavigationBar(modifier = Modifier.heightIn(max = 84.dp), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
             tabs.forEachIndexed { index, tab ->
                 NavigationBarItem(selected == index, { selected = index },
                     icon = { Icon(tab.image, null) },
                     label = { Text(tab.label, fontSize = 10.sp, maxLines = 1) },
                     colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary))
+                        indicatorColor = MaterialTheme.colorScheme.surface, selectedTextColor = MaterialTheme.colorScheme.primary))
             }
         }
     }) { insets ->
@@ -144,7 +187,11 @@ private fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(titles[page] ?: "Баланс", style = MaterialTheme.typography.headlineSmall)
-                                if (page == "home" || doc.space == "demo") {
+                                if (doc.shared) {
+                                    val status by vm.cloud.message.collectAsStateWithLifecycle()
+                                    Text(status, style = MaterialTheme.typography.labelMedium,
+                                        color = if (status == "Синхронизировано") Positive else MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else if (page == "home" || doc.space == "demo") {
                                     Text(if (doc.space == "demo") "Демо · без синхронизации" else "Только на устройстве",
                                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -155,7 +202,14 @@ private fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                         when (page) {
                             "more","family","settings","appearance","security","export","about","profile","start" ->
                                 Options(page, doc, vm, theme, go)
-                            else -> Finance(route, doc.book, { vm.save(doc, it) }, go, back)
+                            else -> {
+                                val initial = remember { doc }
+                                val editing = page in setOf("editDebt","addDebt","entry","account","pay","early","goal","budget","categories")
+                                if (editing && doc.shared && initial != doc) {
+                                    Text("Семейные данные изменились. Откройте форму заново.", color = Negative)
+                                    Link("Назад", back)
+                                } else Finance(route, doc.book, { vm.save(doc, it) }, go, back, if (doc.shared) vm.cloud.slot else 1)
+                            }
                         }
                     }
                 }

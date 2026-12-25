@@ -10,6 +10,9 @@ class QueueTest {
     private class Memory : Journal() {
         var row: Snapshot? = null
         val outbox = mutableListOf<Pending>()
+        override suspend fun latestBackup(prefix: String): Snapshot? = null
+        override suspend fun remove(space: String) { row = null }
+        override suspend fun clearQueue(space: String) { outbox.removeAll { it.space == space } }
         override suspend fun read(space: String) = row?.takeIf { it.space == space }
         override suspend fun write(row: Snapshot) { this.row = row }
         override suspend fun enqueue(item: Pending) { outbox.add(item) }

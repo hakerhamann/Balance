@@ -10,7 +10,10 @@ begin
     set local role authenticated;
     perform set_config('request.jwt.claim.sub',u::text,true);
     f := public.create_family('Семья');
+    reset role;
+    -- Seed a read-only membership as the migration owner. Client access is revoked.
     perform public.add_member(f,spouse,'viewer');
+    set local role authenticated;
     perform public.save_account(f,a,0,'Основной','cash');
     perform public.save_account(f,b,0,'Второй','debit');
     perform public.save_account(f,b,1,'Карта','debit');
@@ -52,6 +55,11 @@ begin
     then raise exception 'partial rollback'; end if;
     perform set_config('request.jwt.claim.sub',spouse::text,true);
     if (select count(*) from public.transactions) <> 6 then raise exception 'viewer read'; end if;
+    begin
+        perform public.save_book(f,gen_random_uuid(),0,'{}');
+        raise exception 'viewer book write';
+    exception when insufficient_privilege then null;
+    end;
     begin
         perform public.post_operation(f,gen_random_uuid(),'expense',100,current_date,a);
         raise exception 'viewer write';
