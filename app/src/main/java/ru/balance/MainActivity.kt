@@ -157,7 +157,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val holder = rememberSaveableStateHolder()
     Scaffold(bottomBar = {
-        NavigationBar(modifier = Modifier.heightIn(max = 84.dp), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+        NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
             tabs.forEachIndexed { index, tab ->
                 NavigationBarItem(selected == index, { selected = index },
                     icon = { Icon(tab.image, null) },
