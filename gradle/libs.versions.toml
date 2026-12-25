@@ -3,6 +3,7 @@ kotlin = "2.0.21"
 agp = "8.7.3"
 room = "2.6.1"
 [libraries]
+biometric = "androidx.biometric:biometric:1.1.0"
 robolectric = "org.robolectric:robolectric:4.14.1"
 testManifest = { module = "androidx.compose.ui:ui-test-manifest" }
 okhttp = "com.squareup.okhttp3:okhttp:4.12.0"

@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -58,18 +60,21 @@ private fun field(label: String, initial: String = "", numeric: Boolean = false)
     return value.trim()
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun chips(options: List<String>, initial: Int = 0): Int {
+private fun chips(options: List<String>, initial: Int = 0, columns: Int = Int.MAX_VALUE): Int {
     var selected by rememberSaveable { mutableIntStateOf(initial) }
     val valid = selected.takeIf { it in options.indices } ?: 0
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val compact = options.size == 4 && columns >= 4
+    FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = columns,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
         options.forEachIndexed { index, label ->
             FilterChip(selected = valid == index, onClick = { selected = index },
                 shape = CircleShape,
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = primary,
                     selectedLabelColor = MaterialTheme.colorScheme.onPrimary),
-                label = { Text(label) })
+                label = { Text(label, fontSize = if (compact) 12.sp else TextUnit.Unspecified) })
         }
     }
     return valid
@@ -304,7 +309,13 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
         "debts" -> debtList(go)
         "addDebt","editDebt" -> debtForm(debt,finish)
         "debt" -> if(debt!=null) detail(debt,go,save)
-        "plan","calculator" -> forecast(page,go)
+        "plan", "calculator" -> {
+            if (openDebts.isEmpty()) {
+                Text("Нет долгов для расчёта")
+                Link("Добавить долг") { go("addDebt") }
+            } else if (page == "plan") repaymentPlan(go)
+            else calculator(id)
+        }
         "calendar","alerts" -> {
             val m = if(page=="calendar") monthPicker() else now
             val list = openDebts.sortedBy { it.due }
@@ -625,90 +636,154 @@ private fun Book.debtForm(old:Debt?, finish:(Book)->Unit) {
     val payment = field(if(card) "Минимальный платёж, ₽" else "Ежемесячный платёж, ₽",old?.payment?.input().orEmpty(),true).amount()
     val due = field("Ближайший платёж",old?.due ?: LocalDate.now().plusMonths(1).toString())
     val grace = if(card) field("Льготный период до (ГГГГ-ММ-ДД)",old?.grace.orEmpty()) else ""
-    val graceAmount = if(card) field("Взнос для льготного периода, ₽",old?.graceAmount?.input() ?: "0",true).amount() else 0L
+    val graceSince = if (card) field("Дата выписки (необязательно)", old?.graceSince.orEmpty()) else ""
+    if (card) Caption("Укажите дату выписки, чтобы учесть последующие погашения. Без даты вводите оставшуюся сумму вручную.")
+    val graceAmount = if (card) field(
+        if (graceSince.isBlank()) "Осталось для льготы, ₽" else "Для льготы по выписке, ₽",
+        old?.graceAmount?.input() ?: "0", true
+    ).amount() else 0L
     val current = old?.let { remaining(it) } ?: opening
     val valid = name.isNotEmpty() && initial!=null && initial>0 && opening!=null && opening>=0 &&
         current!=null && current in 0..initial && (card || opening<=initial) &&
         rate!=null && rate in 0L..100000L && (cashRate.isBlank() || (cashRate.amount() ?: -1L) in 0L..100000L) &&
         payment!=null && payment>0 && due.date()!=null && due.length==10 &&
-        (grace.isBlank() || grace.date()!=null) && graceAmount!=null && graceAmount>=0
+        (grace.isBlank() || (grace.length == 10 && grace.date() != null)) &&
+        (graceSince.isBlank() || (graceSince.length == 10 && graceSince.date()!=null &&
+            graceSince <= LocalDate.now().toString() && graceSince <= grace)) &&
+        graceAmount != null && graceAmount >= 0 && (grace.isNotBlank() || graceAmount == 0L)
     submit("Сохранить",valid) {
         val item=Debt(name,initial!!,opening!!,rate!!.toInt(),payment!!,due,type,bank,owner,
-            if(card) initial else 0L,grace,graceAmount!!,cashRate=cashRate.amount()?.toInt())
+            if(card) initial else 0L,grace,graceAmount!!,cashRate=cashRate.amount()?.toInt(),graceSince=graceSince)
         finish(copy(debts=debts.filterNot { it.id==old?.id } + if(old==null) item else item.copy(id=old.id)))
     }
 }
 
 @Composable
-private fun Book.detail(d:Debt,go:(String)->Unit,save:(Book)->Unit) {
-    val balance = remaining(d)
-    val rows = remember(d,balance) { schedule(d,balance) }
-    Panel {
-        Title(d.name)
-        Text(listOf(d.type,d.bank,d.owner).filter { it.isNotBlank() }.joinToString(" · "))
-        total("Текущая задолженность",balance)
-        if(d.card) {
-            metric("Лимит",d.limit.rub())
-            progress(balance,d.limit)
-            metric("Доступный кредит",(d.limit-balance).rub())
-            metric("Собственные средства",ownOnCard(d).rub())
-            d.cashRate?.let { metric("Наличные",it.toLong().input()+" %") }
-            if(d.grace.isNotBlank()) metric("Для льготы до "+d.grace.pretty(),d.graceAmount.rub())
-        } else {
-            metric("Изначально",d.initial.rub())
-            progress(d.initial-balance,d.initial,positive)
-            metric("Погашено",percent(d.initial-balance,d.initial))
-        }
-        metric(if(d.card) "Покупки" else "Ставка",d.rate.toLong().input()+" %")
-        metric(if(d.card) "Минимум" else "Платёж в месяц",d.payment.rub())
-        metric("Дата платежа",d.due.pretty())
-        Link("Изменить параметры и дату") { go("editDebt:"+d.id) }
+private fun Debt.icon(color: Color) {
+    val symbol = when {
+        card -> Icons.Rounded.CreditCard
+        type == "Автокредит" -> Icons.Rounded.DirectionsCar
+        type == "Ипотека" -> Icons.Rounded.Home
+        else -> Icons.Rounded.AccountBalance
     }
-    if(balance>0) {
-        Action("Внести платёж") { go("pay:"+d.id) }
-        Link("Досрочное погашение") { go("early:"+d.id) }
-        Panel {
-            Title("Предварительный график")
-            if(rows.isEmpty()) Text("Уточните ставку и платёж для расчёта")
-            else {
-                metric("Дата закрытия",rows.last().date.pretty())
-                metric("Будущие проценты",rows.sumOf { it.interest }.rub())
-                if(toggle("Показать платежи")) {
-                    Text("Ежемесячный расчёт без льгот и комиссий")
-                    rows.forEach { metric(it.date.pretty(),it.payment.rub()) }
-                }
-            }
-        }
-    }
-    history(active.filter { it.debtId==d.id },save)
+    Icon(symbol, type, Modifier.background(color.copy(alpha=.12f), CircleShape).padding(10.dp), tint=color)
 }
 
 @Composable
-private fun Book.forecast(page:String,go:(String)->Unit) {
-    if(openDebts.isEmpty()) {
-        Text("Нет долгов для расчёта")
-        Link("Добавить долг") { go("addDebt") }
-        return
-    }
-    Text("Предварительная оценка без комиссий, страховок и льгот. Проценты начисляются ежемесячно.")
-    if(page=="plan") {
-        val strategy = Strategy.entries[chips(listOf("Лавина","Снежный ком","Вручную","Комбинация"))]
-        val extra = field("Дополнительно в месяц, ₽","0",true).amount()
-        var ids by rememberSaveable { mutableStateOf(openDebts.joinToString(",") { it.id }) }
-        val order = ids.split(",")
-        if(strategy==Strategy.CUSTOM) {
-            Text("Нажмите на долг, чтобы поднять его на первое место")
-            openDebts.sortedBy { order.indexOf(it.id) }.forEach { d ->
-                Link(d.name) { ids=(listOf(d.id)+order.filterNot { it==d.id }).joinToString(",") }
+private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
+    val balance = remaining(d)
+    val color = if (d.card) Color(0xFF9363D8) else primary
+    val today = LocalDate.now()
+    val grace = remember(this, d, today) { if (d.card) graceStatus(d, today) else null }
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            d.icon(color)
+            Column(Modifier.weight(1f)) {
+                Title(d.name)
+                Caption(listOf(d.type, d.bank, d.owner).filter { it.isNotBlank() }.joinToString(" · "))
+            }
+            IconButton({ go("editDebt:"+d.id) }) {
+                Icon(Icons.Rounded.Edit, "Изменить параметры и дату", tint = primary)
             }
         }
-        val baseline = remember(this,strategy,ids) { plan(strategy,0,order) }
-        val result = remember(this,strategy,extra,ids) { extra?.let { plan(strategy,it,order) } }
-        if(baseline==null || result==null) Text("Уточните платежи и сумму взноса",color=negative)
-        else Panel {
-            Title("Порядок досрочных взносов")
+        total("Текущая задолженность", balance)
+        if (d.card) {
+            progress(balance, d.limit, color)
+            metric("Использовано из " + d.limit.rub(), percent(balance, d.limit))
+            MetricPair("Доступный кредит", (d.limit-balance).rub(), "Свои средства", ownOnCard(d).rub())
+        } else {
+            progress(d.initial-balance, d.initial, positive)
+            metric("Погашено из " + d.initial.rub(), percent(d.initial-balance, d.initial), positive)
+        }
+        HorizontalDivider()
+        if (balance > 0) {
+            MetricPair(if (d.card) "Минимум" else "Платёж в месяц", d.payment.rub(), "Ближайшая дата", d.due.pretty())
+            if (d.due < LocalDate.now().toString()) Text("Проверьте прошедшую дату платежа", color = negative)
+        }
+        if (d.card) MetricPair("Ставка по покупкам", d.rate.toLong().input()+" %",
+            "Снятие наличных", d.cashRate?.let { it.toLong().input()+" %" } ?: "Не указана")
+        else metric("Годовая ставка", d.rate.toLong().input()+" %")
+    }
+    if (d.card) Panel {
+        Title("Льготный период")
+        if (grace == null) {
+            if (d.grace.isNotBlank()) metric("Дата окончания", d.grace.pretty())
+            Link("Указать условия из выписки") { go("editDebt:"+d.id) }
+        }
+        else {
+            val state = when {
+                grace.covered -> "Сумма покрыта"
+                grace.expired -> "Срок прошёл"
+                grace.daysLeft == 0L -> "Сегодня"
+                else -> "Осталось дней · " + grace.daysLeft
+            }
+            metric("До " + d.grace.pretty(), state, if (grace.expired && !grace.covered) negative else positive)
+            if (!grace.expired && !grace.covered) {
+                MetricPair("Осталось внести", grace.required.rub(), "Сверх минимумов", grace.additional.rub())
+            }
+            Caption(if (d.graceSince.isEmpty()) "Сумма обновляется вручную. Сверьте её с банком."
+                else "Учтены погашения основного долга с " + d.graceSince.pretty() + ". Сверьте сумму с банком.")
+        }
+    }
+    if (balance > 0) {
+        Action("Внести платёж") { go("pay:"+d.id) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Link("Досрочное погашение") { go("early:"+d.id) }
+            Link("Калькулятор") { go("calculator:"+d.id) }
+        }
+        Panel {
+            Title("Предварительный график")
+            val preserve = grace != null && !grace.expired && !grace.covered && chips(listOf("Со льготой", "Без льготы")) == 0
+            val rows = remember(this@detail, d, preserve) {
+                if (preserve) forecast(d) else schedule(d, balance)
+            }
+            if (rows.isEmpty()) Caption("Уточните дату, ставку и платёж для расчёта")
+            else {
+                MetricPair("Дата закрытия", rows.last().date.pretty(), "Будущие проценты", rows.sumOf { it.interest }.rub())
+                if (preserve) Caption("При внесении суммы для сохранения льготы в срок.")
+                Caption("Оценка без новых покупок и комиссий.")
+                if (toggle("Показать платежи")) installmentList(rows)
+            }
+        }
+    }
+    Panel { history(active.filter { it.debtId == d.id }, save) }
+}
+
+@Composable
+private fun installmentList(rows: List<Installment>) {
+    var count by rememberSaveable { mutableIntStateOf(12) }
+    rows.take(count).forEach {
+        metric(it.date.pretty(), it.payment.rub())
+        if (it.extra > 0) Caption("В том числе доплата " + it.extra.rub())
+        Caption("Проценты " + it.interest.rub() + " · остаток " + it.remaining.rub())
+    }
+    if (rows.size > count) Link("Показать ещё") { count += 12 }
+}
+
+@Composable
+private fun Book.repaymentPlan(go: (String) -> Unit) {
+    val strategy = Strategy.entries[chips(listOf("Лавина","Снежный ком","Вручную","Комбинация"), columns = 2)]
+    var ids by rememberSaveable { mutableStateOf(openDebts.joinToString(",") { it.id }) }
+    val order = ids.split(",")
+    Panel {
+        Title("Порядок досрочных взносов")
+        Caption(when (strategy) {
+            Strategy.AVALANCHE -> "Сначала долги с высокой ставкой."
+            Strategy.SNOWBALL -> "Сначала долги с небольшим остатком."
+            Strategy.HYBRID -> "Приоритет учитывает ставку и остаток."
+            Strategy.CUSTOM -> "Нажмите на долг, чтобы поднять его на первое место."
+        })
+        val extra = field("Дополнительно в месяц, ₽", "0", true).amount()
+        val baseline = remember(this@repaymentPlan, strategy, ids) { plan(strategy, 0, order) }
+        val result = remember(this@repaymentPlan, strategy, extra, ids) { extra?.let { plan(strategy, it, order) } }
+        if (baseline == null || result == null) Text("Уточните платежи и сумму взноса", color = negative)
+        else {
             result.order.forEachIndexed { index, d ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().clickable {
+                    if (strategy == Strategy.CUSTOM) ids = (listOf(d.id)+order.filterNot { it==d.id }).joinToString(",")
+                    else go("debt:"+d.id)
+                }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     InfoBadge(index + 1)
                     Column(Modifier.weight(1f)) {
                         metric(d.name, remaining(d).rub())
@@ -717,39 +792,58 @@ private fun Book.forecast(page:String,go:(String)->Unit) {
                 }
             }
             HorizontalDivider()
-            metric("Без доплат",baseline.end.pretty())
-            metric("С доплатами",result.end.pretty())
-            metric("Итого процентов",result.interest.rub())
-            val savings = baseline.interest - result.interest
-            val accent = if (savings < 0L) negative else positive
-            Surface(shape = MaterialTheme.shapes.medium, color = accent.copy(alpha = .09f)) {
-                Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                    Caption("Экономия на процентах")
-                    Text(savings.rub(), style = MaterialTheme.typography.headlineSmall, color = accent)
+            Title("Прогноз погашения")
+            MetricPair("Без доплат", baseline.end.pretty(), "С доплатами", result.end.pretty())
+            metric("Итого процентов", result.interest.rub())
+            savings(baseline.interest - result.interest)
+            if (toggle("График по месяцам")) {
+                var count by rememberSaveable { mutableIntStateOf(12) }
+                result.timeline.take(count).forEach {
+                    metric(it.date.pretty(), it.payment.rub())
+                    Caption("Проценты " + it.interest.rub() + " · остаток " + it.remaining.rub())
                 }
+                if (result.timeline.size > count) Link("Показать ещё") { count += 12 }
             }
         }
-        Link("Калькулятор досрочного погашения") { go("calculator") }
-    } else {
-        val d = openDebts[chips(openDebts.map { it.name })]
-        val amount = field("Разовый взнос, ₽",numeric=true).amount()
-        val date = key(d.id) { field("Дата внесения",d.due) }
-        val reduce = chips(listOf("Сократить срок","Снизить платёж"))==1
-        Text("Взнос учитывается в ближайшую платёжную дату начиная с указанной.")
-        if(amount==null || amount<=0 || amount>remaining(d) || date.date()==null) {
-            Text("Укажите сумму в пределах остатка и дату ГГГГ-ММ-ДД")
-            return
-        }
-        val before = remember(this,d) { schedule(d,remaining(d)) }
-        val after = remember(this,d,amount,reduce,date) { schedule(d,remaining(d),amount,reduce,date) }
-        if(before.isEmpty() || after.isEmpty() || date>before.last().date) Text("Уточните дату или параметры кредита",color=negative)
-        else Panel {
-            metric("Было",before.last().date.pretty())
-            metric("Стало",after.last().date.pretty())
-            metric("Экономия",(before.sumOf { it.interest }-after.sumOf { it.interest }).rub(),positive)
-            if(toggle("Сравнить графики")) {
-                before.forEachIndexed { index,row ->
-                    metric(row.date.pretty(),row.payment.rub()+" → "+(after.getOrNull(index)?.payment ?: 0L).rub())
+        Caption("Оценка по обычным ставкам без льгот, комиссий и страховок.")
+    }
+    Link("Калькулятор досрочного погашения") { go("calculator") }
+}
+
+@Composable
+private fun savings(amount: Long) {
+    Highlight("Экономия на процентах", amount.rub(), if (amount < 0L) negative else positive)
+}
+
+@Composable
+private fun Book.calculator(id: String) {
+    val options = openDebts
+    val d = options[chips(options.map { it.name }, options.indexOfFirst { it.id == id }.coerceAtLeast(0))]
+    key(d.id) {
+        Panel {
+            metric("Остаток", remaining(d).rub())
+            val amount = field("Разовый взнос, ₽", numeric = true)
+            val date = field("Дата внесения", maxOf(d.due, LocalDate.now().toString()))
+            val reduce = chips(listOf("Сократить срок", "Снизить платёж")) == 1
+            Caption("Предварительный расчёт по обычной ставке без льгот, комиссий и страховок.")
+            val comparison = remember(this@calculator, d, amount, reduce, date) {
+                amount.amount()?.let { compareEarly(d, it, date, reduce) }
+            }
+            if (amount.isBlank()) Caption("Укажите сумму досрочного платежа для сравнения.")
+            else if (comparison == null) Text(
+                "Дата в формате ГГГГ-ММ-ДД должна быть не раньше сегодняшнего дня и начала расчётного периода, до последнего платежа. Проверьте сумму с учётом начисленных процентов.",
+                color = negative
+            ) else {
+                HorizontalDivider()
+                Title("Прогноз погашения")
+                MetricPair("Было", comparison.before.last().date.pretty(), "Стало", comparison.after.last().date.pretty())
+                metric("Учтено из взноса", comparison.applied.rub())
+                metric("Следующий платёж", comparison.nextPayment.rub())
+                metric("Сокращение срока", comparison.monthsSaved.toString()+" мес.")
+                savings(comparison.savings)
+                if (toggle("Сравнить графики")) {
+                    val original = chips(listOf("Исходный", "С доплатой")) == 0
+                    key(original) { installmentList(if (original) comparison.before else comparison.after) }
                 }
             }
         }
@@ -839,15 +933,9 @@ private fun Book.debtList(go: (String) -> Unit) {
             if(index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f))
             val balance = remaining(d)
             val color = if (d.card) Color(0xFF9363D8) else primary
-            val symbol = when {
-                d.card -> Icons.Rounded.CreditCard
-                d.type == "Автокредит" -> Icons.Rounded.DirectionsCar
-                d.type == "Ипотека" -> Icons.Rounded.Home
-                else -> Icons.Rounded.AccountBalance
-            }
             Row(Modifier.fillMaxWidth().clickable { go("debt:"+d.id) }.padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(symbol, d.type, Modifier.background(color.copy(alpha=.12f), CircleShape).padding(10.dp), tint=color)
+                d.icon(color)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(d.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)

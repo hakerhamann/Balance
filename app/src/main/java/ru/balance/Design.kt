@@ -74,3 +74,40 @@ fun InfoBadge(number: Int) {
         Text(number.toString(), color = Color.White, style = MaterialTheme.typography.labelLarge)
     }
 }
+
+/** Два показателя на одной строке, при крупном шрифте — друг под другом. */
+@Composable
+fun MetricPair(first: String, firstValue: String, second: String, secondValue: String) {
+    val type = MaterialTheme.typography.titleMedium
+    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = maxWidth
+        if (width < (maxOf(firstValue.length, secondValue.length) * 18 * scale + 20).dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Caption(first)
+                Text(firstValue, style = type)
+                Caption(second)
+                Text(secondValue, style = type)
+            }
+        } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Caption(first)
+                Text(firstValue, style = type)
+            }
+            Column(Modifier.weight(1f)) {
+                Caption(second)
+                Text(secondValue, style = type)
+            }
+        }
+    }
+}
+
+@Composable
+fun Highlight(label: String, value: String, accent: Color) {
+    Surface(shape = Corner, color = accent.copy(alpha = .09f)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Caption(label)
+            Text(value, style = MaterialTheme.typography.headlineSmall, color = accent)
+        }
+    }
+}

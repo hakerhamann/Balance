@@ -32,39 +32,70 @@ class BalanceApp : Application(), SyncProvider {
     override val cloud by lazy { Cloud(this, local, BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_PUBLISHABLE_KEY) }
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : androidx.fragment.app.FragmentActivity() {
+    private val gate by viewModels<AppLock>()
+    private val files by viewModels<BookFiles>()
+    private lateinit var prompt: DevicePrompt
+
+    override fun onStart() {
+        gate.start()
+        super.onStart()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) gate.stop()
+        super.onStop()
+    }
+
     private val vm by viewModels<BalanceModel>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
+        prompt = DevicePrompt(this, gate)
         setContent {
-            val state by vm.state.collectAsStateWithLifecycle()
-            val theme by vm.theme.collectAsStateWithLifecycle("Системная")
-            BalanceTheme(theme) {
-                Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                    val family by vm.cloud.document.collectAsStateWithLifecycle()
-                    val doc = state.doc ?: family
-                    DisposableEffect(doc?.space) {
-                        if (doc?.space == "demo") window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                        onDispose { window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
-                    }
-                    LaunchedEffect(doc?.space) {
-                        if (doc?.shared == true) vm.cloud.listen(doc.space)
-                    }
-                    if (state.notice.isNotEmpty()) AlertDialog(onDismissRequest = vm::dismiss,
-                        text = { Text(state.notice) }, confirmButton = { TextButton(vm::dismiss) { Text("Понятно") } })
-                    if (doc == null) Welcome(vm, state.busy)
-                    else key(doc.space) { Workspace(doc, vm, theme) }
-                    if (state.busy) Box(Modifier.fillMaxSize().clickable(enabled = true) {}, Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                    if (state.failed) AlertDialog(
-                        onDismissRequest = {}, title = { Title("Ошибка хранилища") },
-                        text = { Text("Не удалось прочитать или сохранить данные. Откройте пространство заново.") },
-                        confirmButton = { TextButton({ vm.leave() }) { Text("К выбору режима") } }
-                    )
+            val picker = rememberFilePicker(files)
+            val screens = rememberSaveableStateHolder()
+            if (gate.locked) {
+                BalanceTheme("Системная") {
+                    Surface(Modifier.fillMaxSize()) { LockedScreen(gate, prompt::request) }
                 }
+            } else {
+                CompositionLocalProvider(LocalGate provides (gate to prompt::request), LocalPick provides picker) {
+                    screens.SaveableStateProvider("unlocked") { Contents() }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Contents() {
+        val state by vm.state.collectAsStateWithLifecycle()
+        val theme by vm.theme.collectAsStateWithLifecycle("Системная")
+        BalanceTheme(theme) {
+            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                val family by vm.cloud.document.collectAsStateWithLifecycle()
+                val doc = state.doc ?: family
+                DisposableEffect(doc?.space) {
+                    if (doc?.space == "demo") window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    onDispose { window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+                }
+                LaunchedEffect(doc?.space) {
+                    if (doc?.shared == true) vm.cloud.listen(doc.space)
+                }
+                TransferDialog(files, doc, vm)
+                if (state.notice.isNotEmpty()) AlertDialog(onDismissRequest = vm::dismiss,
+                    text = { Text(state.notice) }, confirmButton = { TextButton(vm::dismiss) { Text("Понятно") } })
+                if (doc == null) Welcome(vm, state.busy)
+                else key(doc.space, vm.generation) { Workspace(doc, vm, theme) }
+                if (state.busy) Box(Modifier.fillMaxSize().clickable(enabled = true) {}, Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                if (state.failed) AlertDialog(
+                    onDismissRequest = {}, title = { Title("Ошибка хранилища") },
+                    text = { Text("Не удалось прочитать или сохранить данные. Откройте пространство заново.") },
+                    confirmButton = { TextButton({ vm.leave() }) { Text("К выбору режима") } }
+                )
             }
         }
     }
@@ -83,6 +114,30 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
     init {
         val space = handle.get<String>("space")
         if (space != null) open(space) else network { cloud.resume() }
+    }
+
+    var generation by mutableIntStateOf(0)
+        private set
+
+    suspend fun previous(space: String) = local.previousBook(space)
+
+    fun fileOperation(action: suspend () -> Unit) {
+        if (mutable.value.busy) return
+        mutable.update { it.copy(busy = true) }
+        viewModelScope.launch {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                notice("Не удалось выполнить операцию. Проверьте файл, режим книги, доступ к папке и пароль.")
+            } finally { mutable.update { it.copy(busy = false) } }
+        }
+    }
+
+    fun restore(original: Document, book: Book) = fileOperation {
+        check(original == mutable.value.doc)
+        val restored = local.restore(original, book)
+        generation++
+        mutable.value = ScreenState(doc = restored, notice = "Книга восстановлена. В настройках доступна предыдущая версия.")
     }
 
     fun dismiss() { mutable.update { it.copy(notice = "") } }

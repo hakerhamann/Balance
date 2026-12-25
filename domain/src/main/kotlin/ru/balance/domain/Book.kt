@@ -48,7 +48,8 @@ data class Debt(
     val grace: String = "",
     val graceAmount: Long = 0,
     val id: String = uuid(),
-    val cashRate: Int? = null
+    val cashRate: Int? = null,
+    val graceSince: String = ""
 ) {
     val card: Boolean get() = type == "Кредитная карта"
 }
@@ -176,7 +177,7 @@ data class Book(
         return copy(entries = entries.map { if (it.id == id) it.copy(cancelled = true) else it }).checked()
     }
 
-    private fun checked(): Book {
+    fun checked(): Book {
         for (debt in debts) {
             val value = outstanding(debt)
             if (debt.card) {

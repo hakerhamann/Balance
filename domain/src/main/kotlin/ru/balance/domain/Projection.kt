@@ -3,10 +3,11 @@ package ru.balance.domain
 import java.math.BigDecimal
 import java.math.MathContext
 import java.time.LocalDate
+import java.time.YearMonth
 
 private val divisor = BigDecimal(120_000)
 private val precision = MathContext.DECIMAL128
-private const val MONTHS = 600
+internal const val MONTHS = 600
 
 fun interface InterestPolicy {
     fun charge(principal: Long, rate: Int, date: LocalDate): Long
@@ -30,7 +31,8 @@ data class Installment(
     val date: String,
     val principal: Long,
     val interest: Long,
-    val remaining: Long
+    val remaining: Long,
+    val extra: Long = 0L
 ) {
     val payment get() = Math.addExact(principal, interest)
 }
@@ -47,7 +49,11 @@ fun differentiated(balance: Long, rate: Int, months: Int, due: LocalDate): List<
     }
 }
 
-/** Предварительный график. Разовый взнос зачитывается в первую платёжную дату не ранее extraDate. */
+private fun partialInterest(left: Long, rate: Int, days: Long, period: Long) =
+    (left.toBigDecimal() * rate.toBigDecimal() * days.toBigDecimal())
+        .divide(divisor * period.toBigDecimal(), 0, rounding).longValueExact()
+
+/** Внеочередной взнос между плановыми датами включает проценты за прошедшую часть месяца. */
 fun schedule(
     debt: Debt,
     balance: Long,
@@ -59,31 +65,91 @@ fun schedule(
     if (balance <= 0 || debt.rate < 0 || debt.payment <= 0 || extra < 0) return emptyList()
     val due = runCatching { LocalDate.parse(debt.due) }.getOrNull() ?: return emptyList()
     val from = runCatching { LocalDate.parse(extraDate) }.getOrNull() ?: return emptyList()
-    val term = if (reducePayment && extra > 0) schedule(debt, balance, policy = policy).size else 0
+    if (extra > 0 && from < due.minusMonths(1)) return emptyList()
+    val recalculate = reducePayment && extra > 0
+    val term = if (recalculate) schedule(debt, balance, policy = policy).size else 0
+    if (recalculate && term == 0) return emptyList()
     val rows = mutableListOf<Installment>()
     var left = balance
     var once = extra
     var payment = debt.payment
     repeat(MONTHS) { i ->
         val date = due.plusMonths(i.toLong())
-        val interest = policy.charge(left, debt.rate, date)
+        val interest = if (once > 0 && from < date) {
+            // Дробление периода поддерживается только для стандартной месячной модели.
+            if (policy !== MonthlyInterest) return emptyList()
+            val start = due.plusMonths(i - 1L)
+            val days = date.toEpochDay() - start.toEpochDay()
+            val elapsed = from.toEpochDay() - start.toEpochDay()
+            val accrued = partialInterest(left, debt.rate, elapsed, days)
+            if (once <= accrued) return emptyList()
+            val paid = minOf(left, once - accrued)
+            left -= paid
+            rows += Installment(from.toString(), paid, accrued, left, paid + accrued)
+            if (left == 0L) return rows
+            once = 0
+            if (recalculate) {
+                val newPayment = annuity(left, debt.rate, term - i)
+                payment = minOf(payment, newPayment.coerceAtLeast(1L))
+            }
+            partialInterest(left, debt.rate, days - elapsed, days)
+        } else policy.charge(left, debt.rate, date)
         val last = term == i + 1
         if (payment <= interest && !last) return emptyList()
-        var principal = if (last) left else minOf(left, payment - interest)
-        if (once > 0 && date >= from) {
-            principal += minOf(once, left - principal)
-            once = 0
-            if (term > i + 1) payment = annuity(left - principal, debt.rate, term - i - 1).coerceAtLeast(1L)
-        }
+        val principal = if (last) left else minOf(left, payment - interest)
         left -= principal
-        rows += Installment(date.toString(), principal, interest, left)
+        val added = if (date == from) minOf(once, left) else 0L
+        if (added > 0) {
+            once = 0
+            left -= added
+            if (term > i + 1) {
+                payment = minOf(payment, annuity(left, debt.rate, term - i - 1).coerceAtLeast(1L))
+            }
+        }
+        rows += Installment(date.toString(), principal + added, interest, left, added)
         if (left == 0L) return rows
     }
     return emptyList()
 }
 
+data class EarlyComparison(
+    val before: List<Installment>,
+    val after: List<Installment>,
+    val applied: Long,
+    val savings: Long,
+    val nextPayment: Long,
+    val monthsSaved: Int
+)
+
+fun Book.compareEarly(
+    debt: Debt,
+    amount: Long,
+    date: String,
+    reducePayment: Boolean,
+    today: LocalDate = LocalDate.now()
+): EarlyComparison? {
+    val whenPaid = runCatching { LocalDate.parse(date) }.getOrNull() ?: return null
+    if (whenPaid < today || amount <= 0 || debt.due < today.toString()) return null
+    val left = remaining(debt)
+    val before = schedule(debt, left)
+    if (before.isEmpty() || date >= before.last().date) return null
+    val after = schedule(debt, left, amount, reducePayment, date)
+    val applied = after.firstOrNull { it.extra > 0 }?.extra ?: return null
+    val saved = before.map { it.interest }.total() - after.map { it.interest }.total()
+    return EarlyComparison(
+        before, after, applied, saved, after.firstOrNull { it.date > date }?.payment ?: 0L,
+        before.size - after.count { it.extra != it.payment }
+    )
+}
+
 enum class Strategy { AVALANCHE, SNOWBALL, CUSTOM, HYBRID }
-data class Plan(val order: List<Debt>, val end: String, val interest: Long)
+data class PlanMonth(val date: String, val payment: Long, val interest: Long, val remaining: Long)
+data class Plan(
+    val order: List<Debt>,
+    val end: String,
+    val interest: Long,
+    val timeline: List<PlanMonth> = emptyList()
+)
 
 /** Ежемесячный бюджет сохраняется после закрытия долга. */
 fun Book.plan(
@@ -104,15 +170,19 @@ fun Book.plan(
     }
     val dates = sorted.map { runCatching { LocalDate.parse(it.due) }.getOrNull() ?: return null }
     val balances = sorted.map(::remaining).toMutableList()
-    val budget = Math.addExact(extra, sorted.map { it.payment }.total())
+    val timeline = mutableListOf<PlanMonth>()
+    val start = YearMonth.from(dates.minOrNull()!!)
+    val first = dates.map { java.time.temporal.ChronoUnit.MONTHS.between(start, YearMonth.from(it)) }
     var cost = 0L
     var end = dates.minOrNull()!!
     repeat(MONTHS) { month ->
+        val costBefore = cost
+        val budget = Math.addExact(extra, sorted.indices.filter { first[it] <= month }.map { sorted[it].payment }.total())
         var available = budget
         sorted.forEachIndexed { index, debt ->
             val left = balances[index]
-            if (left > 0) {
-                val date = dates[index].plusMonths(month.toLong())
+            if (left > 0 && month >= first[index]) {
+                val date = dates[index].plusMonths(month - first[index])
                 end = maxOf(end, date)
                 val interest = policy.charge(left, debt.rate, date)
                 if (interest >= debt.payment) return null
@@ -123,11 +193,15 @@ fun Book.plan(
             }
         }
         for (index in balances.indices) {
+            if (month < first[index]) continue
             val paid = minOf(balances[index], available)
             balances[index] -= paid
             available -= paid
         }
-        if (balances.all { it == 0L }) return Plan(sorted, end.toString(), cost)
+        if (available < budget) timeline += PlanMonth(
+            end.toString(), budget - available, cost - costBefore, balances.total()
+        )
+        if (balances.all { it == 0L }) return Plan(sorted, end.toString(), cost, timeline)
     }
     return null
 }

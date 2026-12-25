@@ -17,7 +17,7 @@ fun demo(today: LocalDate = LocalDate.now()): Book {
     val card = Debt(
         "Покупки", 15_000_000, 0, 2790, 100_000, today.plusDays(11).toString(),
         "Кредитная карта", "Банк Озеро", anna, 15_000_000,
-        today.plusDays(18).toString(), 846_000, cashRate = 3790
+        today.plusDays(18).toString(), 846_000, cashRate = 3790, graceSince = today.toString()
     )
     val book = Book(
         accounts = listOf(main, wallet, reserve),

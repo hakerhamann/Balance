@@ -65,8 +65,7 @@ interface BookRepository {
     suspend fun save(previous: Document, next: Book): Document
 }
 
-internal class Vault {
-    private val key by lazy {
+internal class Vault(private val loadKey: () -> SecretKey = {
         val alias = "balance-v1"
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         store.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
@@ -74,7 +73,8 @@ internal class Vault {
                 .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
             generateKey()
         }
-    }
+}) {
+    private val key by lazy(loadKey)
 
     fun seal(bytes: ByteArray, context: String) = Cipher.getInstance("AES/GCM/NoPadding").run {
         init(Cipher.ENCRYPT_MODE, key)
@@ -89,10 +89,14 @@ internal class Vault {
     }
 }
 
-class Local(private val context: Context) : BookRepository {
+class Local internal constructor(private val context: Context, internal val vault: Vault) : BookRepository {
+    constructor(context: Context) : this(context, Vault())
     internal val db = Room.databaseBuilder(context, LocalDb::class.java, "balance.db").build()
-    internal val vault = Vault()
     private val json = Json { encodeDefaults = true }
+    private val lockKey = booleanPreferencesKey("requireAuthentication")
+    val lockEnabled = context.settings.data.map { it[lockKey] ?: false }
+    suspend fun setLockEnabled(value: Boolean) { context.settings.edit { it[lockKey] = value } }
+
     private val themeKey = stringPreferencesKey("theme")
     val theme = context.settings.data.map { it[themeKey] ?: "Системная" }
     suspend fun setTheme(value: String) { context.settings.edit { it[themeKey] = value } }
@@ -111,5 +115,30 @@ class Local(private val context: Context) : BookRepository {
         db.journal().commit(Snapshot(updated.space, updated.revision, data), null)
         updated
     }
+    private fun recoverySpace(space: String): String {
+        require(space == "personal" || space == "demo")
+        return "before-restore:$space"
+    }
+
+    suspend fun previousBook(space: String): Book? = withContext(Dispatchers.IO) {
+        val key = recoverySpace(space)
+        db.journal().read(key)?.let { row ->
+            json.decodeFromString<Book>(vault.unseal(row.payload, "$key:${row.revision}").decodeToString())
+        }
+    }
+
+    /** Сохраняем одну точку возврата. Повторный откат меняет книги местами. */
+    suspend fun restore(previous: Document, replacement: Book): Document = withContext(Dispatchers.IO) {
+        val key = recoverySpace(previous.space)
+        val before = vault.seal(json.encodeToString(previous.book).toByteArray(), "$key:${previous.revision}")
+        val result = previous.copy(revision = previous.revision + 1, book = replacement.checked())
+        val after = vault.seal(json.encodeToString(result.book).toByteArray(), "${result.space}:${result.revision}")
+        db.withTransaction {
+            db.journal().commit(Snapshot(result.space, result.revision, after), null)
+            db.journal().write(Snapshot(key, previous.revision, before))
+        }
+        result
+    }
+
     fun close() = db.close()
 }

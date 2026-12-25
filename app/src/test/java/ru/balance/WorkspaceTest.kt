@@ -3,6 +3,7 @@ package ru.balance
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -71,10 +72,69 @@ class WorkspaceTest {
         ui.onNodeWithText("Открыть локально").assertExists()
     }
 
+    @Test fun backupSelectionRejectsUnexpectedUrisAndClearsPreview() {
+        val files = BookFiles()
+        val doc = Document("demo", 7, demo())
+        files.source = doc
+        files.receive(Transfer.OPEN, android.net.Uri.parse("file:///book"))
+        assertNull(files.source)
+        assertNull(files.mode)
+        files.source = doc
+        files.receive(Transfer.OPEN, android.net.Uri.parse("content://test/book"))
+        assertEquals(doc, files.source)
+        assertEquals(Transfer.OPEN, files.mode)
+        files.preview = Book()
+        files.clear()
+        assertNull(files.preview)
+        assertNull(files.uri)
+        assertNull(files.source)
+    }
+
+    private fun waitForSettings(ready: () -> Boolean) {
+        ui.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            ready()
+        }
+    }
+
+    @Test fun lockRequiresAnExplicitChallengeAndRelocksAfterStop() {
+        val gate = AppLock(RuntimeEnvironment.getApplication())
+        waitForSettings { gate.ready }
+        ui.runOnIdle {
+            gate.start()
+            gate.authenticated()
+            assertFalse(gate.enabled)
+            assertTrue(gate.begin())
+            assertEquals(Challenge.ENABLE, gate.pending)
+            gate.authenticated()
+        }
+        waitForSettings { gate.enabled }
+        ui.runOnIdle {
+            gate.stop()
+            assertTrue(gate.locked)
+            gate.start()
+            gate.begin()
+            gate.cancel("Отменено")
+            assertTrue(gate.locked)
+            gate.begin()
+            gate.authenticated()
+            assertFalse(gate.locked)
+            gate.begin()
+            assertEquals(Challenge.DISABLE, gate.pending)
+            gate.authenticated()
+        }
+        waitForSettings { !gate.enabled }
+    }
+
     @Test fun demoTabsAndBackStack() {
         val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
         val doc = Document("demo", 1, demo())
-        ui.setContent { BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") } }
+        val lock = AppLock(RuntimeEnvironment.getApplication())
+        ui.setContent {
+            CompositionLocalProvider(LocalGate provides (lock to {})) {
+                BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") }
+            }
+        }
         ui.onNodeWithText("Общий баланс").assertIsDisplayed()
         capture("home")
         ui.onNodeWithText("Долги").performClick()
@@ -82,7 +142,20 @@ class WorkspaceTest {
         ui.onNodeWithText("Автомобиль").performClick()
         ui.onNodeWithText("Текущая задолженность").assertExists()
         capture("loan")
-        ui.onNodeWithContentDescription("Назад").performClick()
+        ui.onNodeWithText("Калькулятор").performScrollTo().performClick()
+        ui.onAllNodes(hasSetTextAction())[0].performTextInput("50000")
+        ui.onNodeWithText("Прогноз погашения").assertExists()
+        capture("calculator")
+        ui.onNodeWithText("Снизить платёж").performClick()
+        ui.onNodeWithText("Следующий платёж").assertExists()
+        ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
+        ui.onNodeWithText("Покупки").performScrollTo().performClick()
+        ui.onNodeWithText("Льготный период").assertExists()
+        capture("card")
+        ui.onNodeWithText("Без льготы").performScrollTo().performClick()
+        ui.onNodeWithText("Будущие проценты").assertExists()
+        ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         ui.onNodeWithText("План погашения").performScrollTo().performClick()
         ui.onNodeWithText("Лавина").assertExists()
         capture("plan")
@@ -93,9 +166,16 @@ class WorkspaceTest {
         ui.onNodeWithText("Ещё").performClick()
         ui.onNodeWithText("Мы вместе").performClick()
         capture("family")
-        ui.onNodeWithContentDescription("Назад").performClick()
+        ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         ui.onNodeWithText("Настройки").performScrollTo().performClick()
         capture("settings")
+        ui.onNodeWithText("Экспорт и резервная копия").performScrollTo().performClick()
+        ui.onNodeWithText("Создать копию").assertIsDisplayed()
+        capture("backup")
+        ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
+        ui.onNodeWithText("Безопасность").performScrollTo().performClick()
+        ui.onNodeWithText("Включить блокировку").assertIsDisplayed()
+        capture("security")
         ui.onNodeWithText("Долги").performClick()
         ui.onNodeWithText("Лавина").assertExists()
     }

@@ -1,0 +1,85 @@
+package ru.balance.storage
+
+import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.nio.ByteBuffer
+import java.util.UUID
+import javax.crypto.BadPaddingException
+import org.junit.Assert.*
+import org.junit.Test
+import ru.balance.domain.*
+
+class BackupTest {
+    private val password = ("Тест " + UUID.randomUUID()).toCharArray()
+
+    private fun encode(book: Book, space: String = "personal", key: CharArray = password): ByteArray =
+        ByteArrayOutputStream().also { Backup.encrypt(space, book, key, it) }.toByteArray()
+
+    private fun restore(data: ByteArray, space: String = "personal", key: CharArray = password) =
+        Backup.decrypt(space, key, data.inputStream())
+
+    @Test fun demoRoundTripPreservesCancelledHistoryAndArchives() {
+        val sample = demo()
+        val book = sample.cancel(sample.entries.first().id).copy(
+            accounts = sample.accounts.map { it.copy(archived = true) }
+        )
+        val data = encode(book, "demo")
+        assertEquals(book, restore(data, "demo"))
+        assertFalse(data.contentEquals(encode(book, "demo")))
+        assertFalse(data.decodeToString().contains(book.entries.first().id))
+        assertThrows(IllegalArgumentException::class.java) { restore(data) }
+        assertThrows(IllegalArgumentException::class.java) { encode(book, "family") }
+    }
+
+    @Test fun rejectsWrongPasswordAndTampering() {
+        val data = encode(Book())
+        assertEquals(Book(), restore(data))
+        assertThrows(BadPaddingException::class.java) {
+            restore(data, key = UUID.randomUUID().toString().toCharArray())
+        }
+        val forged = data.copyOf().apply { this[4] = 2 }
+        assertThrows(BadPaddingException::class.java) { restore(forged, "demo") }
+        val damaged = data.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+        assertThrows(BadPaddingException::class.java) { restore(damaged) }
+    }
+
+    @Test fun rejectsUnsupportedMetadataTruncationAndTrailingData() {
+        val data = encode(Book())
+        assertThrows(IllegalArgumentException::class.java) { restore(data.copyOf().apply { this[3] = 0 }) }
+        assertThrows(IllegalArgumentException::class.java) {
+            restore(data.copyOf().apply { ByteBuffer.wrap(this).putInt(33, Int.MAX_VALUE) })
+        }
+        assertThrows(EOFException::class.java) { restore(data.copyOf(data.size - 1)) }
+        assertThrows(IllegalArgumentException::class.java) { restore(data + byteArrayOf(1)) }
+        assertThrows(IllegalArgumentException::class.java) { encode(Book(), key = charArrayOf('x')) }
+    }
+
+    @Test fun rejectsInvalidBookBeforeWriting() {
+        val account = Account("Кошелёк")
+        val entry = Entry(Kind.EXPENSE, 100, account.id)
+        assertThrows(IllegalArgumentException::class.java) { encode(Book(entries = listOf(entry))) }
+        val book = Book(accounts = listOf(account))
+        assertThrows(IllegalArgumentException::class.java) {
+            encode(book.copy(entries = listOf(entry.copy(interest = 1))))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            encode(book.copy(entries = listOf(entry.copy(kind = Kind.TRANSFER, toId = account.id))))
+        }
+    }
+
+    @Test fun csvEscapesFieldsAndProtectsAgainstFormulas() {
+        val account = Account("=1+1")
+        val entry = Entry(
+            Kind.EXPENSE, 12345, account.id, category = "  @опасно",
+            comment = "\t+2; \"A\"\r\n-3", spontaneous = true, cancelled = true
+        )
+        val out = ByteArrayOutputStream()
+        Backup.csv(Book(accounts = listOf(account), entries = listOf(entry)), out)
+        val text = out.toByteArray().decodeToString()
+        assertTrue(text.startsWith("\uFEFFДата;"))
+        assertEquals(2, text.lines().count { it.isNotBlank() })
+        assertTrue(text.contains(";Расход;12345;0;\"'=1+1\";"))
+        assertTrue(text.contains("\"'  @опасно\""))
+        assertTrue(text.contains("\"' +2; \"\"A\"\"  -3\";Да;Да;"))
+    }
+}

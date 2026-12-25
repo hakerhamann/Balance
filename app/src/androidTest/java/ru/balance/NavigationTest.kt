@@ -9,6 +9,7 @@ class NavigationTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     private fun demo() {
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Открыть демо").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Открыть демо").performScrollTo().performClick()
         ui.waitUntil(15000) { ui.onAllNodesWithText("Общий баланс").fetchSemanticsNodes().isNotEmpty() }
     }
@@ -23,7 +24,7 @@ class NavigationTest {
         ui.onNodeWithText("Анна").assertExists()
         ui.onNodeWithText("Долги").performClick()
         ui.onNodeWithText("Лавина").assertExists()
-        ui.onNodeWithContentDescription("Назад").performClick()
+        ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         ui.onNodeWithText("Общая задолженность").assertExists()
     }
 

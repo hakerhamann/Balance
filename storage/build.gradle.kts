@@ -6,6 +6,7 @@ plugins {
 }
 android {
     namespace = "ru.balance.storage"
+    testOptions.unitTests.isIncludeAndroidResources = true
     compileSdk = 35
     defaultConfig { minSdk = 26 }
     compileOptions {
@@ -18,6 +19,7 @@ dependencies {
     implementation(libs.okhttp)
     testImplementation(libs.mock)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
     api(project(":domain"))
     implementation(libs.room)
     ksp(libs.compiler)
