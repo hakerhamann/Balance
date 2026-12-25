@@ -1,0 +1,27 @@
+[versions]
+kotlin = "2.0.21"
+agp = "8.7.3"
+room = "2.6.1"
+[libraries]
+json = "org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3"
+junit = "junit:junit:4.13.2"
+bom = "androidx.compose:compose-bom:2024.12.01"
+material = { module = "androidx.compose.material3:material3" }
+icons = { module = "androidx.compose.material:material-icons-extended" }
+composeTest = { module = "androidx.compose.ui:ui-test-junit4" }
+activity = "androidx.activity:activity-compose:1.10.0"
+navigation = "androidx.navigation:navigation-compose:2.8.5"
+lifecycle = "androidx.lifecycle:lifecycle-runtime-compose:2.8.7"
+viewmodel = "androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7"
+room = { module="androidx.room:room-ktx", version.ref="room" }
+compiler = { module="androidx.room:room-compiler", version.ref="room" }
+preferences = "androidx.datastore:datastore-preferences:1.1.1"
+work = "androidx.work:work-runtime-ktx:2.10.0"
+[plugins]
+app = { id="com.android.application", version.ref="agp" }
+library = { id="com.android.library", version.ref="agp" }
+android = { id="org.jetbrains.kotlin.android", version.ref="kotlin" }
+jvm = { id="org.jetbrains.kotlin.jvm", version.ref="kotlin" }
+serialization = { id="org.jetbrains.kotlin.plugin.serialization", version.ref="kotlin" }
+compose = { id="org.jetbrains.kotlin.plugin.compose", version.ref="kotlin" }
+ksp = { id="com.google.devtools.ksp", version="2.0.21-1.0.28" }

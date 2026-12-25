@@ -1,0 +1,190 @@
+package ru.balance.domain
+
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.text.NumberFormat
+import java.time.LocalDate
+import java.util.Locale
+import java.util.UUID
+import kotlinx.serialization.Serializable
+
+internal val rounding = RoundingMode.HALF_UP
+internal fun BigDecimal.kopecks() = setScale(0, rounding).longValueExact()
+internal fun Iterable<Long>.total() = fold(0L) { a, b -> Math.addExact(a, b) }
+private fun uuid() = UUID.randomUUID().toString()
+
+fun money(amount: Long): String =
+    NumberFormat.getCurrencyInstance(Locale.forLanguageTag("ru-RU")).apply {
+        if (amount % 100 == 0L) minimumFractionDigits = 0
+    }.format(BigDecimal.valueOf(amount, 2))
+
+fun parseMoney(text: String): Long? {
+    val raw = text.trim().replace(',', '.')
+    if (!raw.matches(Regex("""-?[0-9]{1,13}(\.[0-9]{1,2})?"""))) return null
+    return raw.toBigDecimal().movePointRight(2).longValueExact()
+}
+
+@Serializable
+data class Account(
+    val name: String,
+    val opening: Long = 0,
+    val type: String = "Наличные",
+    val archived: Boolean = false,
+    val id: String = uuid()
+)
+
+@Serializable
+data class Debt(
+    val name: String,
+    val initial: Long,
+    val opening: Long,
+    val rate: Int,
+    val payment: Long,
+    val due: String,
+    val type: String = "Кредит",
+    val bank: String = "",
+    val owner: String = "",
+    val limit: Long = 0,
+    val grace: String = "",
+    val graceAmount: Long = 0,
+    val id: String = uuid(),
+    val cashRate: Int? = null
+) {
+    val card: Boolean get() = type == "Кредитная карта"
+}
+
+@Serializable
+data class Goal(
+    val name: String,
+    val target: Long,
+    val saved: Long,
+    val date: String,
+    val id: String = uuid()
+)
+
+@Serializable
+enum class Kind { EXPENSE, INCOME, TRANSFER, PAYMENT, REFUND, ADJUSTMENT }
+
+@Serializable
+data class Entry(
+    val kind: Kind,
+    val amount: Long,
+    val accountId: String,
+    val date: String = LocalDate.now().toString(),
+    val category: String = "Прочее",
+    val member: String = "",
+    val comment: String = "",
+    val spontaneous: Boolean = false,
+    val debtId: String = "",
+    val toId: String = "",
+    val interest: Long = 0,
+    val id: String = uuid(),
+    val cancelled: Boolean = false
+) {
+    internal val accountDelta: Long get() = when (kind) {
+        Kind.EXPENSE, Kind.PAYMENT, Kind.TRANSFER -> Math.negateExact(amount)
+        else -> amount
+    }
+
+    internal val debtDelta: Long get() = when (kind) {
+        Kind.EXPENSE -> amount
+        Kind.PAYMENT -> interest - amount
+        Kind.REFUND -> -amount
+        else -> 0
+    }
+}
+
+fun List<Entry>.expenses(): Long = filterNot { it.cancelled }.map {
+    when (it.kind) {
+        Kind.EXPENSE -> it.amount
+        Kind.REFUND -> -it.amount
+        else -> 0L
+    }
+}.total()
+
+fun List<Entry>.income(): Long = filter { !it.cancelled && it.kind == Kind.INCOME }.map { it.amount }.total()
+
+@Serializable
+data class Book(
+    val accounts: List<Account> = emptyList(),
+    val debts: List<Debt> = emptyList(),
+    val entries: List<Entry> = emptyList(),
+    val goals: List<Goal> = emptyList(),
+    val limits: Map<String, Long> = emptyMap(),
+    val incomePlan: Long = 0,
+    val members: List<String> = listOf("Я"),
+    val categories: List<String> = listOf("Продукты", "Транспорт", "Дом", "Здоровье", "Отдых", "Прочее")
+) {
+    init {
+        require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }
+        require(accounts.distinctBy { it.id }.size == accounts.size)
+        require(debts.distinctBy { it.id }.size == debts.size)
+    }
+
+    val active: List<Entry> get() = entries.filterNot { it.cancelled }
+
+    fun balance(account: Account): Long = Math.addExact(account.opening, active.map {
+        when (account.id) {
+            it.accountId -> it.accountDelta
+            it.toId -> it.amount
+            else -> 0L
+        }
+    }.total())
+
+    private fun outstanding(debt: Debt) = Math.addExact(
+        debt.opening, active.filter { it.debtId == debt.id }.map { it.debtDelta }.total()
+    )
+
+    fun remaining(debt: Debt) = outstanding(debt).coerceAtLeast(0L)
+    fun ownOnCard(debt: Debt) = if (debt.card) Math.negateExact(outstanding(debt).coerceAtMost(0L)) else 0L
+    val cash get() = Math.addExact(accounts.map(::balance).total(), debts.map(::ownOnCard).total())
+    val totalDebt get() = debts.map(::remaining).total()
+    val weightedRate: Int get() {
+        val sum = totalDebt
+        if (sum == 0L) return 0
+        return debts.sumOf { remaining(it).toBigDecimal() * it.rate.toBigDecimal() }
+            .divide(sum.toBigDecimal(), 0, rounding).intValueExact()
+    }
+
+    fun post(entry: Entry): Book = with(entry) {
+        entries.firstOrNull { it.id == id }?.let {
+            require(it.copy(cancelled = false) == entry) { "Конфликт версий операции" }
+            return this@Book
+        }
+        require(!cancelled && id.isNotBlank())
+        require(amount != 0L && (kind == Kind.ADJUSTMENT || amount > 0L)) { "Проверьте сумму" }
+        require(if (kind == Kind.PAYMENT) interest in 0..amount else interest == 0L) { "Проверьте проценты" }
+        require(runCatching { LocalDate.parse(date) }.isSuccess) { "Проверьте дату" }
+        require(member.isBlank() || member in members) { "Неизвестный участник" }
+        val cardPurchase = debtId.isNotEmpty() && kind in listOf(Kind.EXPENSE, Kind.REFUND)
+        if (cardPurchase) {
+            require(accountId.isEmpty() && debts.any { it.id == debtId && it.card }) { "Выберите кредитную карту" }
+        } else {
+            require(accounts.any { it.id == accountId && !it.archived }) { "Выберите действующий счёт" }
+            if (kind == Kind.PAYMENT) {
+                require(debts.any { it.id == debtId }) { "Выберите долг" }
+            } else require(debtId.isEmpty()) { "Лишняя привязка долга" }
+        }
+        if (kind == Kind.TRANSFER) {
+            require(toId != accountId && accounts.any { it.id == toId && !it.archived }) { "Выберите другой счёт" }
+        } else require(toId.isEmpty())
+        copy(entries = entries + entry).checked()
+    }
+
+    fun cancel(id: String): Book {
+        require(entries.any { it.id == id }) { "Операция не найдена" }
+        return copy(entries = entries.map { if (it.id == id) it.copy(cancelled = true) else it }).checked()
+    }
+
+    private fun checked(): Book {
+        for (debt in debts) {
+            val value = outstanding(debt)
+            if (debt.card) {
+                require(value <= debt.limit) { "Превышен кредитный лимит" }
+            } else require(value >= 0L) { "Платёж больше остатка долга" }
+        }
+        cash // проверка переполнения до сохранения
+        totalDebt
+        return this
+    }
+}
