@@ -155,6 +155,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
             }
             Panel {
                 Item(Icons.Outlined.CalendarMonth,"Календарь платежей") { go("calendar") }
+                if (!doc.shared) Item(Icons.Outlined.Repeat,"Плановые операции") { go("planned") }
                 Item(Icons.AutoMirrored.Outlined.TrendingDown,"План погашения") { go("plan") }
                 Item(Icons.Outlined.Calculate,"Калькулятор") { go("calculator") }
                 Item(Icons.Outlined.Notifications,"Уведомления") { go("alerts") }
@@ -226,6 +227,6 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "security" -> SecurityOptions()
         "export" -> ExportOptions(doc)
-        "about" -> Panel { Title("Баланс · 0.3"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
+        "about" -> Panel { Title("Баланс · 0.4"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
     }
 }

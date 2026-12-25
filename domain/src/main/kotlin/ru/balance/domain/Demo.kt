@@ -25,7 +25,18 @@ fun demo(today: LocalDate = LocalDate.now()): Book {
         goals = listOf(Goal("Резерв на три месяца", 30_000_000, reserve.opening, today.plusYears(1).toString())),
         members = listOf(anna, ivan),
         limits = mapOf("Продукты" to 3_000_000, "Отдых" to 1_000_000, "Спонтанные" to 800_000),
-        incomePlan = 18_500_000
+        incomePlan = 18_500_000,
+        plans = listOf(
+            Planned("Связь", Kind.EXPENSE, 85_000, main.id, "Прочее", today.toString()),
+            Planned("Продукты", Kind.EXPENSE, 420_000, main.id, "Продукты",
+                today.plusDays(2).toString(), Frequency.WEEKLY),
+            Planned("Зарплата Анны", Kind.INCOME, 9_000_000, main.id, "Зарплата",
+                first.plusMonths(1).toString(), member = anna),
+            Planned("Аренда", Kind.EXPENSE, 3_800_000, main.id, "Дом",
+                first.plusMonths(1).plusDays(4).toString(), member = anna),
+            Planned("Зарплата Ивана", Kind.INCOME, 9_500_000, main.id, "Зарплата",
+                first.plusMonths(1).plusDays(12).toString(), member = ivan)
+        )
     )
     val last = first.minusMonths(1).toString()
     val start = first.toString()

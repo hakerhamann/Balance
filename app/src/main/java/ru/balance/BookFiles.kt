@@ -74,7 +74,7 @@ internal fun ExportOptions(doc: Document) {
     }
     Panel {
         Title("Зашифрованная копия")
-        Text("Счета, долги, операции, бюджет и цели. Восстановление возможно только в том же режиме.")
+        Text("Счета, долги, операции, планы, бюджет и цели. Восстановление возможно только в том же режиме.")
         Caption(if (doc.space == "demo") "Демонстрационная книга" else "Личная книга")
         Action("Создать копию") { pick(Transfer.COPY, doc) }
         Link("Восстановить из файла") { pick(Transfer.OPEN, doc) }
@@ -117,7 +117,7 @@ internal fun TransferDialog(files: BookFiles, doc: Document?, vm: BalanceModel) 
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (preview != null) {
-                    Text("В копии счетов — ${preview.accounts.size}, долгов — ${preview.debts.size}, операций — ${preview.entries.size}.")
+                    Text("В копии счетов — ${preview.accounts.size}, долгов — ${preview.debts.size}, операций — ${preview.entries.size}, планов — ${preview.plans.size}.")
                     Text("Остаток сейчас — " + money(doc.book.cash))
                     Text("После замены — " + money(preview.cash))
                     Text("Текущая книга заменится целиком. Для отката сохранится одна предыдущая версия на этом устройстве.")

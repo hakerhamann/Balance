@@ -197,9 +197,10 @@ private val tabs = listOf(
 )
 private val titles = tabs.associate { it.path to it.label } + mapOf(
     "home" to "Наши финансы", "accounts" to "Счета и банки", "budget" to "Семейный бюджет",
-    "goals" to "Финансовые цели", "calendar" to "Календарь платежей", "plan" to "План погашения",
+    "goals" to "Финансовые цели", "calendar" to "Календарь платежей",
+    "planned" to "Плановые операции", "addPlan" to "Плановая операция", "plan" to "План погашения",
     "calculator" to "Досрочное погашение", "spontaneous" to "Спонтанные покупки",
-    "alerts" to "Уведомления", "entry" to "Новая операция", "account" to "Счёт", "goal" to "Цель",
+    "alerts" to "Уведомления", "entry" to "Новая операция", "account" to "Счёт", "goal" to "Цель", "contribution" to "Взнос на цель",
     "debt" to "Обязательство", "addDebt" to "Новый долг", "editDebt" to "Условия долга",
     "pay" to "Внести платёж", "early" to "Досрочное погашение", "categories" to "Категории расходов",
     "family" to "Мы вместе", "settings" to "Настройки", "appearance" to "Оформление",
@@ -259,11 +260,11 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                                 Options(page, doc, vm, theme, go)
                             else -> {
                                 val initial = remember { doc }
-                                val editing = page in setOf("editDebt","addDebt","entry","account","pay","early","goal","budget","categories")
+                                val editing = page in setOf("editDebt","addDebt","entry","account","pay","early","goal","contribution","budget","categories")
                                 if (editing && doc.shared && initial != doc) {
                                     Text("Семейные данные изменились. Откройте форму заново.", color = Negative)
                                     Link("Назад", back)
-                                } else Finance(route, doc.book, { vm.save(doc, it) }, go, back, if (doc.shared) vm.cloud.slot else 1)
+                                } else Finance(route, doc.book, { vm.save(doc, it) }, go, back, if (doc.shared) vm.cloud.slot else 1, doc.space)
                             }
                         }
                     }

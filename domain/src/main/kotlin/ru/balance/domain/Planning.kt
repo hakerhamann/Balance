@@ -1,0 +1,163 @@
+package ru.balance.domain
+
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class Frequency { ONCE, WEEKLY, MONTHLY, YEARLY }
+
+@Serializable
+data class Planned(
+    val title: String,
+    val kind: Kind,
+    val amount: Long,
+    val accountId: String,
+    val category: String,
+    val start: String,
+    val frequency: Frequency = Frequency.MONTHLY,
+    val id: String = UUID.randomUUID().toString(),
+    val member: String = ""
+)
+
+data class PlannedEvent(
+    val date: LocalDate,
+    val title: String,
+    val kind: Kind,
+    val amount: Long,
+    val planId: String = "",
+    val debtId: String = "",
+    internal val attempt: Int = 0,
+    internal val source: Planned? = null
+)
+
+data class ForecastDay(
+    val date: LocalDate,
+    val events: List<PlannedEvent>,
+    val income: Long,
+    val expenses: Long,
+    val payments: Long,
+    val balance: Long
+)
+
+// Сохраняем связь с шаблоном даже после его удаления. Дата и номер попытки входят в ключ журнала.
+val Entry.plannedId: String? get() =
+    if (id.startsWith("plan|")) id.substringAfter('|').substringBefore('|') else null
+
+internal fun Book.validatePlans() {
+    require(plans.distinctBy { it.id }.size == plans.size) { "Повтор плана" }
+    for (item in plans) {
+        require(item.member.isEmpty() || item.member in members) { "Неизвестный участник" }
+        require(item.id.isNotBlank() && '|' !in item.id)
+        require(item.kind == Kind.INCOME || item.kind == Kind.EXPENSE)
+        require(item.amount in 1..999_999_999_999_999L) { "Проверьте сумму" }
+        require(item.title.isNotBlank() && item.title.length <= 100) { "Укажите название" }
+        require(item.category.isNotBlank() && item.category.length <= 100) { "Укажите категорию" }
+        require(accounts.any { it.id == item.accountId }) { "Счёт не найден" }
+        require(item.start.length == 10 && runCatching { LocalDate.parse(item.start).year in 1..9999 }.getOrDefault(false)) {
+            "Проверьте дату начала"
+        }
+    }
+}
+
+fun Book.withPlan(item: Planned): Book {
+    require(accounts.any { it.id == item.accountId && !it.archived }) { "Выберите действующий счёт" }
+    val next = if (plans.any { it.id == item.id }) plans.map { if (it.id == item.id) item else it }
+        else plans + item
+    return copy(plans = next).checked()
+}
+
+fun Book.removePlan(id: String): Book = copy(plans = plans.filterNot { it.id == id })
+
+private fun Planned.occurs(date: LocalDate): Boolean {
+    val first = LocalDate.parse(start)
+    if (date < first) return false
+    return when (frequency) {
+        Frequency.ONCE -> date == first
+        Frequency.WEEKLY -> date.dayOfWeek == first.dayOfWeek
+        Frequency.MONTHLY -> date == first.plusMonths(ChronoUnit.MONTHS.between(YearMonth.from(first), YearMonth.from(date)))
+        Frequency.YEARLY -> date == first.withYear(date.year)
+    }
+}
+
+private fun Planned.event(date: LocalDate, history: List<Entry>): PlannedEvent? {
+    if (!occurs(date) || history.any { !it.cancelled }) return null
+    return PlannedEvent(date, title, kind, amount, id, attempt = history.size, source = this)
+}
+
+/** Повтор той же команды, даже после отмены, никогда не создаёт вторую запись. */
+fun Book.confirmPlan(event: PlannedEvent, today: LocalDate = LocalDate.now()): Book {
+    require(event.date <= today) { "Будущая операция пока недоступна" }
+    val key = "plan|${event.planId}|${event.date}|${event.attempt}"
+    if (entries.any { it.id == key }) return this
+    val plan = requireNotNull(plans.singleOrNull { it.id == event.planId }) { "План удалён" }
+    val history = entries.filter { it.plannedId == plan.id && it.date == event.date.toString() }
+    require(plan.event(event.date, history) == event) { "План изменился. Откройте календарь заново" }
+    return post(Entry(plan.kind, plan.amount, plan.accountId, event.date.toString(),
+        plan.category, plan.member.ifEmpty { members.first() }, comment = plan.title, id = key))
+}
+
+fun Book.confirmPlan(id: String, date: LocalDate, today: LocalDate = LocalDate.now()): Book {
+    val plan = requireNotNull(plans.find { it.id == id }) { "План удалён" }
+    require(plan.occurs(date)) { "Нет операции на эту дату" }
+    val history = entries.filter { it.plannedId == id && it.date == date.toString() }
+    // Для повторного проведения после отмены нужна новая команда из обновлённого календаря.
+    if (history.isNotEmpty()) return this
+    return confirmPlan(requireNotNull(plan.event(date, history)), today)
+}
+
+/** Диапазон замкнутый. По картам в общий бюджет входит обязательный минимум без доплаты за льготу. */
+fun Book.calendar(from: LocalDate, through: LocalDate): List<PlannedEvent> {
+    val span = ChronoUnit.DAYS.between(from, through)
+    require(span in 0L..365L) { "Укажите интервал до 366 дней" }
+    val events = mutableListOf<PlannedEvent>()
+    val history = entries.filter { it.plannedId != null }.groupBy { it.plannedId to it.date }
+    val enabled = accounts.filterNot { it.archived }.map { it.id }.toSet()
+    plans.filter { it.accountId in enabled }.forEach { plan ->
+        for (day in 0L..span) {
+            val date = from.plusDays(day)
+            plan.event(date, history[plan.id to date.toString()].orEmpty())?.let(events::add)
+        }
+    }
+    val paid = active.filter { it.kind == Kind.PAYMENT }.groupBy { it.debtId }
+    for (debt in debts) {
+        var balance = remaining(debt)
+        val due = LocalDate.parse(debt.due)
+        for (i in 0L until MONTHS.toLong()) {
+            val date = due.plusMonths(i)
+            if (balance == 0L || date > through) break
+            val next = due.plusMonths(i + 1)
+            val actual = paid[debt.id].orEmpty().filter {
+                val on = LocalDate.parse(it.date)
+                on >= date && on < next
+            }
+            val outstanding = debt.payment - actual.map { it.amount }.total()
+            // Проведённый основной долг уже вычтен из balance. Повторно его не списываем.
+            if (outstanding <= 0L) continue
+            val principalPaid = actual.map { it.amount - it.interest }.total()
+            val charge = MonthlyInterest.charge(Math.addExact(balance, principalPaid), debt.rate, date)
+            val interest = (charge - actual.map { it.interest }.total()).coerceAtLeast(0)
+            val amount = minOf(outstanding, Math.addExact(balance, interest))
+            if (date >= from) events += PlannedEvent(date, debt.name, Kind.PAYMENT, amount, debtId = debt.id)
+            balance -= (amount - interest).coerceAtLeast(0)
+        }
+    }
+    return events.sortedBy { it.date }
+}
+
+fun Book.dailyForecast(today: LocalDate, through: LocalDate): List<ForecastDay> {
+    val calendar = calendar(today, through).groupBy { it.date }
+    var balance = cash
+    return (0L..ChronoUnit.DAYS.between(today, through)).map { index ->
+        val date = today.plusDays(index)
+        val events = calendar[date].orEmpty()
+        fun sum(kind: Kind) = events.filter { it.kind == kind }.map { it.amount }.total()
+        val income = sum(Kind.INCOME)
+        val expenses = sum(Kind.EXPENSE)
+        val payments = sum(Kind.PAYMENT)
+        balance = cashForecast(balance, income, expenses, payments)
+        ForecastDay(date, events, income, expenses, payments, balance)
+    }
+}

@@ -126,6 +126,100 @@ class WorkspaceTest {
         waitForSettings { !gate.enabled }
     }
 
+    @Test fun planningScreensAndMonthlyBudget() {
+        val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
+        val doc = Document("demo", 1, demo())
+        ui.setContent { BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") } }
+        fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+        fun back() = ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
+        ui.onNodeWithText("Ещё").performClick()
+        tap("Календарь платежей")
+        ui.onNodeWithText("События месяца").assertExists()
+        capture("calendar")
+        tap("Прогноз по дням")
+        ui.onNodeWithText("Остаток к концу дня").assertExists()
+        capture("forecast")
+        tap("Плановые операции")
+        capture("planned")
+        tap("Добавить в план")
+        capture("editor")
+        back()
+        back()
+        back()
+        tap("Семейный бюджет")
+        ui.onNodeWithText("Лимиты на месяц").assertExists()
+        capture("budget")
+        back()
+        tap("Финансовые цели")
+        capture("goals")
+        tap("Отметить взнос")
+        capture("saving")
+    }
+
+    @Test fun newPlanRequiresExplicitConfirmation() {
+        val sample = demo().copy(plans = emptyList())
+        val book = androidx.compose.runtime.mutableStateOf(sample)
+        val route = androidx.compose.runtime.mutableStateOf("addPlan")
+        ui.setContent {
+            BalanceTheme("Светлая") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    book.value.Planning(route.value, { book.value = it }, { route.value = it }, { route.value = "calendar" })
+                }
+            }
+        }
+        ui.onAllNodes(hasSetTextAction())[0].performScrollTo().performTextInput("Интернет")
+        ui.onAllNodes(hasSetTextAction())[1].performScrollTo().performTextInput("760,75")
+        ui.onNodeWithText("Сохранить").performScrollTo().performClick()
+        ui.onNodeWithText("Интернет").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(1, book.value.plans.size)
+            assertEquals(sample.cash, book.value.cash)
+        }
+        ui.onNodeWithText("Провести").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(sample.cash - 76075L, book.value.cash)
+            assertEquals(sample.entries.size + 1, book.value.entries.size)
+        }
+    }
+
+    @Test fun remindersAreOptionalInPersonalMode() {
+        val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
+        val personal = Document("personal", 1, Book())
+        ui.setContent { BalanceTheme("Светлая") { Workspace(personal, vm, "Светлая") } }
+        ui.onNodeWithContentDescription("Уведомления").performClick()
+        ui.onNodeWithText("Включить напоминания").assertExists()
+        capture("reminders")
+    }
+
+    @Test fun emptyPersonalPlanningAtLargeFontInDarkMode() {
+        val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
+        val personal = Document("personal", 1, Book())
+        ui.setContent {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+                androidx.compose.ui.unit.Density(1f, 1.4f)) {
+                BalanceTheme("Тёмная") { Workspace(personal, vm, "Тёмная") }
+            }
+        }
+        ui.onNodeWithText("Ещё").performClick()
+        ui.onNodeWithText("Плановые операции").performScrollTo().performClick()
+        ui.onNodeWithText("Пока нет планов").assertExists()
+        ui.onNodeWithText("Добавить в план").performScrollTo().performClick()
+        ui.onNodeWithText("Для плана нужен счёт").assertExists()
+        ui.onNodeWithText("Добавить счёт").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun homeOpensCorrectMonthOfNextPlannedExpense() {
+        val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
+        val sample = demo()
+        val date = java.time.LocalDate.now().plusMonths(1)
+        val expense = sample.plans.first().copy(title = "Интернет", start = date.toString())
+        val doc = Document("demo", 1, sample.copy(plans = listOf(expense)))
+        ui.setContent { BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") } }
+        ui.onNodeWithText("Интернет").performScrollTo().performClick()
+        ui.onNodeWithText("Весь месяц").assertExists()
+        ui.onNodeWithText("Интернет").assertExists()
+    }
+
     @Test fun demoTabsAndBackStack() {
         val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
         val doc = Document("demo", 1, demo())

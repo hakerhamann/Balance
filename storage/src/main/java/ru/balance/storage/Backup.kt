@@ -21,7 +21,8 @@ import ru.balance.domain.income
 /** Синхронный кодек. Потоки и массив пароля принадлежат вызывающему коду. */
 object Backup {
     const val MIN_PASSWORD = 12
-    private const val MAGIC = 0x42414C31 // BAL1
+    private const val LEGACY = 0x42414C31 // BAL1
+    private const val MAGIC = 0x42414C32 // BAL2
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -78,7 +79,8 @@ object Backup {
         val stream = DataInputStream(input)
         val header = ByteArray(HEADER).also(stream::readFully)
         val buffer = ByteBuffer.wrap(header)
-        require(buffer.int == MAGIC && buffer.get() == scope)
+        val version = buffer.int
+        require((version == MAGIC || version == LEGACY) && buffer.get() == scope)
         val salt = ByteArray(SALT).also { buffer.get(it) }
         val nonce = ByteArray(NONCE).also { buffer.get(it) }
         val length = buffer.int
@@ -91,8 +93,12 @@ object Backup {
         return try {
             val text = bytes.decodeToString(throwOnInvalidSequence = true)
             val book = format.decodeFromString<Book>(text)
-            // BAL1 всегда содержит все поля, в том числе идентификаторы и даты.
-            require(format.encodeToString(book) == text)
+            val canonical = format.encodeToString(book)
+            if (version == LEGACY) {
+                // В 0.3 у Book не было последнего поля plans. Сохраняем строгую проверку всех остальных.
+                require(book.plans.isEmpty() && text.endsWith("}"))
+                require(canonical == text.dropLast(1) + ",\"plans\":[]}")
+            } else require(canonical == text)
             validate(book)
             book
         } finally {

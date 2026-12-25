@@ -5,6 +5,11 @@ import java.io.EOFException
 import java.nio.ByteBuffer
 import java.util.UUID
 import javax.crypto.BadPaddingException
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.*
 import org.junit.Test
 import ru.balance.domain.*
@@ -17,6 +22,31 @@ class BackupTest {
 
     private fun restore(data: ByteArray, space: String = "personal", key: CharArray = password) =
         Backup.decrypt(space, key, data.inputStream())
+
+    @Test fun acceptsOriginalVersionWithoutPlanningFields() {
+        val json = """{"accounts":[],"debts":[],"entries":[],"goals":[],"limits":{},"incomePlan":2500,"members":["Я"],"categories":["Дом"]}"""
+        val plain = json.toByteArray()
+        val random = java.security.SecureRandom()
+        val salt = ByteArray(16).also(random::nextBytes)
+        val nonce = ByteArray(12).also(random::nextBytes)
+        val header = ByteBuffer.allocate(37).put("BAL1".toByteArray()).put(1.toByte())
+            .put(salt).put(nonce).putInt(plain.size).array()
+        val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(PBEKeySpec(password, salt, 600_000, 256)).encoded
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(header)
+        val old = restore(header + cipher.doFinal(plain))
+        assertEquals(Book(incomePlan = 2500, categories = listOf("Дом")), old)
+        val updated = encode(old)
+        assertEquals("BAL2", String(updated, 0, 4))
+        assertEquals(old, restore(updated))
+    }
+
+    @Test fun rejectsPlanWithMissingAccountBeforeEncryption() {
+        val rule = Planned("Обед", Kind.EXPENSE, 100, "missing", "Еда", "2026-03-01")
+        assertThrows(IllegalArgumentException::class.java) { encode(Book(plans = listOf(rule))) }
+    }
 
     @Test fun demoRoundTripPreservesCancelledHistoryAndArchives() {
         val sample = demo()

@@ -35,9 +35,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val ru = Locale.forLanguageTag("ru-RU")
-private val positive @Composable get() = if (MaterialTheme.colorScheme.surface == Color.White) Positive else Color(0xFF62D6A4)
-private val negative @Composable get() = MaterialTheme.colorScheme.error
-private val primary @Composable get() = MaterialTheme.colorScheme.primary
+internal val positive @Composable get() = if (MaterialTheme.colorScheme.surface == Color.White) Positive else Color(0xFF62D6A4)
+internal val negative @Composable get() = MaterialTheme.colorScheme.error
+internal val primary @Composable get() = MaterialTheme.colorScheme.primary
 
 private fun Long.rub() = money(this)
 private fun Long.input() = BigDecimal.valueOf(this, 2).stripTrailingZeros().toPlainString().replace('.', ',')
@@ -49,7 +49,7 @@ private fun percent(a: Long, b: Long): String =
     if (b <= 0) "—" else a.toBigDecimal().movePointRight(2).divide(b.toBigDecimal(), 1, RoundingMode.HALF_UP).toPlainString().replace('.', ',') + " %"
 
 @Composable
-private fun field(label: String, initial: String = "", numeric: Boolean = false): String {
+internal fun field(label: String, initial: String = "", numeric: Boolean = false): String {
     var value by rememberSaveable { mutableStateOf(initial) }
     OutlinedTextField(
         value, { value = it.take(100) }, Modifier.fillMaxWidth(),
@@ -62,7 +62,7 @@ private fun field(label: String, initial: String = "", numeric: Boolean = false)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun chips(options: List<String>, initial: Int = 0, columns: Int = Int.MAX_VALUE): Int {
+internal fun chips(options: List<String>, initial: Int = 0, columns: Int = Int.MAX_VALUE): Int {
     var selected by rememberSaveable { mutableIntStateOf(initial) }
     val valid = selected.takeIf { it in options.indices } ?: 0
     val compact = options.size == 4 && columns >= 4
@@ -91,7 +91,7 @@ private fun toggle(label: String, initial: Boolean = false): Boolean {
 }
 
 @Composable
-private fun metric(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurface) {
+internal fun metric(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurface) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, fontWeight = FontWeight.SemiBold, color = color)
@@ -125,7 +125,7 @@ private fun monthPicker(): YearMonth {
 }
 
 @Composable
-private fun submit(label: String, valid: Boolean, action: () -> Unit) {
+internal fun submit(label: String, valid: Boolean, action: () -> Unit) {
     var error by rememberSaveable { mutableStateOf(false) }
     if (error) Text("Проверьте поля, суммы и даты. Дата вводится как ГГГГ-ММ-ДД.", color = negative)
     Action(label) {
@@ -142,7 +142,7 @@ private fun List<Entry>.during(m: YearMonth) = filter { it.date.startsWith(m.toS
 private fun List<Entry>.impulse() = filter { it.spontaneous && it.kind == Kind.EXPENSE }
 
 @Composable
-fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)->Unit, back:()->Unit, slot:Int = 1) = with(book) {
+fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)->Unit, back:()->Unit, slot:Int = 1, space:String = "demo") = with(book) {
     val page = route.substringBefore(':')
     val id = route.substringAfter(':', "")
     val debt = debts.find { it.id == id }
@@ -200,16 +200,22 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
                     Text("Ближайшие платежи", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     Link("Смотреть все") { go("calendar") }
                 }
-                if (openDebts.isEmpty()) Caption("Нет предстоящих платежей")
-                openDebts.sortedBy { it.due }.take(3).forEach { debt ->
-                    val due = LocalDate.parse(debt.due)
-                    val color = if (debt.due < today) negative else MaterialTheme.colorScheme.onSurface
-                    Row(Modifier.fillMaxWidth().clickable { go("debt:" + debt.id) }.padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val upcoming = remember(book, today) {
+                    val start = LocalDate.parse(today)
+                    calendar(start, start.plusDays(90))
+                        .filter { it.kind != Kind.INCOME }.take(3)
+                }
+                if (upcoming.isEmpty()) Caption("В ближайшие 90 дней платежей нет")
+                upcoming.forEach { event ->
+                    val color = MaterialTheme.colorScheme.onSurface
+                    Row(Modifier.fillMaxWidth().clickable {
+                        go(if (event.debtId.isEmpty()) "calendar:" + event.date else "debt:" + event.debtId)
+                    }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.CalendarToday, null, Modifier.size(17.dp), tint = color)
-                        Text(due.format(DateTimeFormatter.ofPattern("d MMM",ru)), color = color, style = MaterialTheme.typography.bodyMedium)
-                        Text(debt.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(debt.payment.rub(), fontWeight = FontWeight.Bold)
+                        Text(event.date.format(DateTimeFormatter.ofPattern("d MMM",ru)), color = color, style = MaterialTheme.typography.bodyMedium)
+                        Text(event.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(event.amount.rub(), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -245,6 +251,8 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
             val type = types[chips(types, types.indexOf(old?.type))]
             val amount = old?.opening ?: field("Начальный остаток, ₽", "0", true).amount()
             val archive = toggle("В архиве", old?.archived ?: false)
+            val linked = archive && old != null && plans.any { it.accountId == old.id }
+            if (linked) Caption("Плановые операции этого счёта приостановятся в архиве.")
             submit("Сохранить", name.isNotEmpty() && amount != null && amount >= 0) {
                 val item = old?.copy(name=name,type=type,archived=archive) ?: Account(name,amount!!,type,archive)
                 finish(copy(accounts=accounts.filterNot { it.id == id } + item))
@@ -253,13 +261,39 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
         }
         "goals" -> {
             Action("Новая цель") { go("goal") }
+            Caption("Накопления отмечаются вручную. Деньги на счетах не меняются.")
+            if (goals.isEmpty()) Panel { Title("На что вы хотите накопить?"); Text("Задайте сумму и срок, чтобы узнать ежемесячный взнос.") }
             goals.forEach {
                 Panel {
                     Title(it.name)
                     metric("До "+it.date.pretty(), percent(it.saved,it.target))
                     progress(it.saved,it.target, positive)
                     Text(it.saved.rub()+" из "+it.target.rub())
-                    Link("Обновить") { go("goal:"+it.id) }
+                    val left = it.target - it.saved
+                    when {
+                        left <= 0 -> Text("Цель достигнута", color = positive)
+                        it.date < today -> Text("Срок прошёл · осталось " + left.rub(), color = negative)
+                        else -> {
+                            metric("Осталось", left.rub())
+                            metric("В месяц с текущего", it.monthlySaving(LocalDate.now()).rub(), positive)
+                        }
+                    }
+                    if (left > 0) Action("Отметить взнос") { go("contribution:"+it.id) }
+                    Link("Изменить цель") { go("goal:"+it.id) }
+                }
+            }
+        }
+        "contribution" -> {
+            goals.find { it.id == id }?.let { goal ->
+                Panel {
+                    Title(goal.name)
+                    metric("Накоплено", goal.saved.rub())
+                    metric("Осталось", (goal.target - goal.saved).rub())
+                    val amount = field("Сумма взноса, ₽", numeric = true).amount()
+                    Caption("Взнос меняет прогресс цели без списания со счёта.")
+                    submit("Отметить взнос", amount != null && amount in 1..(goal.target - goal.saved)) {
+                        finish(contribute(id, amount!!))
+                    }
                 }
             }
         }
@@ -282,20 +316,38 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
             }
         }
         "budget" -> {
+            val summary = remember(book, now) { budget(LocalDate.now()) }
             Panel {
-                total("Доступно по плану на месяц",incomePlan - mandatory - current.expenses())
-                metric("Доход по плану",incomePlan.rub())
-                metric("Обязательства",mandatory.rub())
-                metric("Потрачено",current.expenses().rub())
+                Highlight(if (summary.free < 0) "Дефицит на месяц" else "Свободно на месяц",
+                    summary.free.rub(), if (summary.free < 0) negative else positive)
+                metric("Доход по плану", summary.income.rub())
+                metric("Получено", summary.received.rub())
+                HorizontalDivider()
+                metric("Из своих средств", summary.cashExpenses.rub())
+                if (summary.cashExpenses != summary.expenses)
+                    Caption("Все покупки с учётом возвратов — " + summary.expenses.rub() + ". Заёмные средства учитываются при погашении.")
+                metric("Внесено по долгам", summary.paid.rub())
+                metric("Платежи по долгам", summary.outstanding.rub())
+                metric("Плановые расходы", summary.reserved.rub())
+                Caption("Из плана доходов вычтены фактические и ожидаемые расходы и платежи за текущий месяц.")
+                Link("Календарь платежей") { go("calendar") }
             }
-            limits.forEach { (category,limit) ->
-                val used = if(category=="Спонтанные") current.impulse().expenses() else current.filter { it.category==category }.expenses()
+            Title("Лимиты на месяц")
+            if (summary.allowances.isEmpty()) Caption("Выберите категорию и задайте первый лимит ниже.")
+            summary.allowances.forEach { line ->
                 Panel {
-                    metric(category,used.rub()+" / "+limit.rub())
-                    progress(used,limit,if(used>limit) negative else primary)
-                    if(used>limit) Text("Лимит превышен",color=negative)
+                    metric(line.category, line.used.rub() + " / " + line.limit.rub())
+                    progress(line.used, line.limit, if (line.free < 0) negative else primary)
+                    if (line.reserved > 0) Caption("Запланировано ещё " + line.reserved.rub())
+                    when {
+                        line.used > line.limit -> Text("Лимит превышен на " + (line.used-line.limit).rub(), color = negative)
+                        line.free < 0 -> Text("С учётом плана не хватает " + (-line.free).rub(), color = negative)
+                        else -> Caption("Можно потратить " + line.free.rub())
+                    }
                 }
             }
+            Title("Настроить бюджет")
+            Caption("Укажите общий доход на месяц. При нуле используем полученные и запланированные поступления.")
             val plan = field("Доход по плану, ₽",incomePlan.input(),true).amount()
             val options = categories+"Спонтанные"
             val category = options[chips(options)]
@@ -316,32 +368,14 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
             } else if (page == "plan") repaymentPlan(go)
             else calculator(id)
         }
-        "calendar","alerts" -> {
-            val m = if(page=="calendar") monthPicker() else now
+        "calendar", "planned", "addPlan" -> Planning(route, save, go, back, space in listOf("personal", "demo"))
+        "alerts" -> {
             val list = openDebts.sortedBy { it.due }
-            if(page=="calendar") {
-                val due = list.filter { it.due.startsWith(m.toString()) }
-                Panel {
-                    total("Ближайшие платежи в месяце",due.sumOf { it.payment })
-                    val offset = m.atDay(1).dayOfWeek.value-1
-                    Row { "ПВСЧПСВ".forEach { Text(it.toString(), Modifier.weight(1f)) } }
-                    repeat((offset+m.lengthOfMonth()+6)/7) { week ->
-                        Row {
-                            repeat(7) { day ->
-                                val n = week*7+day-offset+1
-                                val marked = due.any { it.due.date()?.dayOfMonth == n }
-                                Text(if(n in 1..m.lengthOfMonth()) "$n" else "", Modifier.weight(1f),
-                                    color=if(marked) primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight=if(marked) FontWeight.Bold else FontWeight.Normal)
-                            }
-                        }
-                    }
-                }
-                active.during(m).filter { it.kind==Kind.PAYMENT }.forEach { e ->
-                    Link("Оплачено · "+e.date.pretty()+" · "+e.amount.rub()) { go("debt:"+e.debtId) }
-                }
-            } else {
-                Text("Сводка на устройстве · без push-уведомлений")
+            if (space == "personal") ReminderOptions()
+            else Caption("Системные напоминания доступны в личной книге.")
+            Panel {
+                Title("Сводка за месяц")
+                Link("Календарь платежей") { go("calendar") }
                 limits.forEach { (name,limit) ->
                     val used = if(name=="Спонтанные") current.impulse() else current.filter { it.category==name }
                     if(used.expenses()>limit) Link("Превышен лимит · $name") { go("budget") }
