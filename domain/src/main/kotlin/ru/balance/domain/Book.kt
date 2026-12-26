@@ -124,7 +124,8 @@ data class Book(
     val rates: List<RateChange> = emptyList(),
     val goalAccounts: Map<String, String> = emptyMap(),
     val contracts: Map<String, Contract> = emptyMap(),
-    val feeLinks: Map<String, String> = emptyMap()
+    val feeLinks: Map<String, String> = emptyMap(),
+    val billingRules: Map<String, Billing> = emptyMap()
 ) {
     init {
         require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }
@@ -198,6 +199,11 @@ data class Book(
         validatePeriods()
         validatePortfolio()
         validateContracts()
+        billingRules.forEach { (id, value) ->
+            val debt = requireNotNull(debts.find { it.id == id })
+            require(value.free in 0..999999999999999L && value.minimum in 0..999999999999999L)
+            require(debt.card || value.free == 0L && value.minimum == 0L)
+        }
         for (debt in debts) {
             val value = outstanding(debt)
             if (debt.card) {

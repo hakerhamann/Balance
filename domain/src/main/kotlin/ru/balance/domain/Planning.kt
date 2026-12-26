@@ -153,7 +153,7 @@ fun Book.calendar(from: LocalDate, through: LocalDate): List<PlannedEvent> {
             val principalPaid = actual.map { it.amount - it.interest }.total()
             val before = Math.addExact(balance, principalPaid)
             val split = contract(debt).cashLeft(before, opening, cash)
-            val charge = effective(debt, date).monthlyCharge(before, split, 0, date)
+            val charge = contract(debt).charge(debt, before, split, 0, due.plusMonths(i - 1), date, billing(debt).daily)
             val interest = (charge - actual.map { it.interest }.total()).coerceAtLeast(0)
             val amount = minOf(outstanding, Math.addExact(balance, interest))
             if (date >= from) events += PlannedEvent(date, debt.name, Kind.PAYMENT, amount, debtId = debt.id)

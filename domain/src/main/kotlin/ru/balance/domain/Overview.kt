@@ -20,3 +20,32 @@ fun Book.overview(month: YearMonth): Overview {
     return Overview(after.cash, Math.subtractExact(after.cash, before.cash), rows.income(), rows.expenses(),
         totalDebt, principal - loans.map(::remaining).total(), principal)
 }
+
+/** Остаток перед началом месяца и на конец каждого дня. Один проход по журналу. */
+fun Book.balanceSeries(month: YearMonth, through: java.time.LocalDate): List<Long> {
+    val first = month.atDay(1)
+    val count = (minOf(through, month.atEndOfMonth()).toEpochDay() - first.toEpochDay() + 1).coerceAtLeast(0).toInt()
+    val changes = LongArray(count + 1)
+    val byCard = debts.filter { it.card }.associate { it.id to LongArray(count + 1) }
+    val start = first.toString()
+    val end = first.plusDays(count - 1L).toString()
+    for (e in entries) {
+        if (e.cancelled || e.date > end) continue
+        val index = if (e.date < start) 0 else java.time.LocalDate.parse(e.date).dayOfMonth
+        if (e.accountId.isNotEmpty() && e.kind != Kind.TRANSFER)
+            changes[index] = Math.addExact(changes[index], e.accountDelta)
+        byCard[e.debtId]?.let { it[index] = Math.addExact(it[index], e.debtDelta) }
+    }
+    for (card in debts.filter { it.card }) {
+        var outstanding = card.opening
+        var own = 0L
+        byCard.getValue(card.id).forEachIndexed { index, delta ->
+            outstanding = Math.addExact(outstanding, delta)
+            val next = Math.negateExact(minOf(0L, outstanding))
+            changes[index] = Math.addExact(changes[index], next - own)
+            own = next
+        }
+    }
+    var balance = accounts.map { it.opening }.total()
+    return changes.map { balance = Math.addExact(balance, it); balance }
+}

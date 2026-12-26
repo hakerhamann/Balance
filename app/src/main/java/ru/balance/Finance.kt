@@ -338,6 +338,7 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
         "archive" -> Archive(go)
         "rates" -> if (debt != null) RateHistory(debt, save, go)
         "newRate" -> if (debt != null) NewRate(debt, finish)
+        "method" -> if (debt != null) InterestMethod(debt, finish)
         "rules" -> if (debt?.card == true) CardRules(debt, finish)
         "statements" -> if (debt?.card == true) Statements(debt, save, go)
         "addDebt","editDebt" -> debtForm(debt,finish)
@@ -428,10 +429,18 @@ private fun Book.operation(target: Debt?, finish:(Book)->Unit, go:(String)->Unit
         target ?: available[chips(available.map { it.name })]
     } else card
     if(debt!=null) metric(debt.name, remaining(debt).rub())
+    val date = field("Дата", LocalDate.now().toString())
     var fee: Long? = 0L
     var onCard = false
     if (withdrawal && debt != null) key(debt.id) {
-        val calculated = contract(debt).fee(amount?.coerceAtLeast(0) ?: 0L)
+        val tariff = billing(debt)
+        val available = remember(this@operation, debt, date) { date.date()?.let { freeCash(debt, it) } ?: 0L }
+        val calculated = tariff.fee(contract(debt), amount?.coerceAtLeast(0) ?: 0L, available)
+        if (tariff.free > 0 && date.date() != null) {
+            Highlight("Без комиссии на дату", money(available), positive)
+            progress(available, tariff.free, positive)
+            Caption("После снятия останется " + money((available - (amount ?: 0L).coerceAtLeast(0)).coerceAtLeast(0)))
+        }
         val manual = field("Комиссия по чеку, ₽", numeric = true)
         fee = if (manual.isBlank()) calculated else manual.amount()
         Caption("По тарифу " + money(calculated) + ". Оставьте поле пустым для расчёта по тарифу.")
@@ -449,7 +458,6 @@ private fun Book.operation(target: Debt?, finish:(Book)->Unit, go:(String)->Unit
     val interest = if(kind==Kind.PAYMENT) field("В том числе проценты, ₽","0",true).amount() else 0L
     val spontaneous = kind==Kind.EXPENSE && toggle("Незапланированная покупка")
     val who = people[chips(people, slot - 1)]
-    val date = field("Дата", LocalDate.now().toString())
     val comment = field("Комментарий")
     val uuid = rememberSaveable { java.util.UUID.randomUUID().toString() }
     var error by rememberSaveable { mutableStateOf("") }
@@ -774,6 +782,7 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
             "Снятие наличных", effective(d).cashRate?.let { it.toLong().input()+" %" } ?: "Не указана")
         else metric("Годовая ставка", effective(d).rate.toLong().input()+" %")
         if (d.card) Link("Тариф и порядок погашения") { go("rules:" + d.id) }
+        Link("Начисление · " + if (billing(d).daily) "по дням" else "по месяцам") { go("method:" + d.id) }
         Link("История ставок") { go("rates:" + d.id) }
     }
     if (d.card) Panel {
@@ -846,25 +855,36 @@ private fun Book.repaymentPlan(go: (String) -> Unit) {
     var ids by rememberSaveable { mutableStateOf(openDebts.joinToString(",") { it.id }) }
     val order = ids.split(",")
     Panel {
-        Title("Порядок досрочных взносов")
-        Caption(when (strategy) {
-            Strategy.AVALANCHE -> "Сначала долги с высокой ставкой."
-            Strategy.SNOWBALL -> "Сначала долги с небольшим остатком."
-            Strategy.HYBRID -> "Приоритет учитывает ставку и остаток."
-            Strategy.CUSTOM -> "Нажмите на долг, чтобы поднять его на первое место."
-        })
+        Row(Modifier.fillMaxWidth().background(positive.copy(alpha = .08f), MaterialTheme.shapes.medium)
+            .padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Rounded.RocketLaunch, null, tint = positive)
+            Column {
+                Title("Порядок досрочных взносов")
+                Caption(when (strategy) {
+                    Strategy.AVALANCHE -> "Сначала долги с высокой ставкой."
+                    Strategy.SNOWBALL -> "Сначала долги с небольшим остатком."
+                    Strategy.HYBRID -> "Приоритет учитывает ставку и остаток."
+                    Strategy.CUSTOM -> "Нажмите на долг, чтобы поднять его на первое место."
+                })
+            }
+        }
         val extra = field("Дополнительно в месяц, ₽", "0", true).amount()
         val baseline = remember(this@repaymentPlan, strategy, ids) { plan(strategy, 0, order) }
-        val result = remember(this@repaymentPlan, strategy, extra, ids) { extra?.let { plan(strategy, it, order) } }
+        val result = remember(this@repaymentPlan, strategy, extra, ids) {
+            if (extra == 0L) baseline else extra?.let { plan(strategy, it, order) }
+        }
         if (baseline == null || result == null) Text("Уточните платежи и сумму взноса", color = negative)
         else {
             result.order.forEachIndexed { index, d ->
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .5f))
                 Row(Modifier.fillMaxWidth().clickable {
                     if (strategy == Strategy.CUSTOM) ids = (listOf(d.id)+order.filterNot { it==d.id }).joinToString(",")
                     else go("debt:"+d.id)
                 }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     InfoBadge(index + 1)
+                    d.icon(if (d.card) Color(0xFF9363D8) else primary)
                     Column(Modifier.weight(1f)) {
                         metric(d.name, remaining(d).rub())
                         Caption(d.type + " · " + effective(d).rate.toLong().input() + " %")
@@ -875,7 +895,8 @@ private fun Book.repaymentPlan(go: (String) -> Unit) {
             Title("Прогноз погашения")
             MetricPair("Без доплат", baseline.end.pretty(), "С доплатами", result.end.pretty())
             metric("Итого процентов", result.interest.rub())
-            savings(baseline.interest - result.interest)
+            if (extra != 0L) savings(baseline.interest - result.interest)
+            else Caption("Укажите ежемесячную доплату, чтобы увидеть экономию.")
             if (toggle("График по месяцам")) {
                 var count by rememberSaveable { mutableIntStateOf(12) }
                 result.timeline.take(count).forEach {
@@ -937,21 +958,17 @@ private fun Book.calculator(id: String) {
 internal fun balanceLine(book: Book, period: YearMonth) {
     val today = LocalDate.now()
     val values = remember(book,today,period) {
-        val first = period.atDay(1)
-        val count = minOf(period.atEndOfMonth(), today).toEpochDay() - first.toEpochDay() + 1
-        (0L..count.coerceAtLeast(1)).map { day ->
-            val cutoff = first.plusDays(day - 1).toString()
-            book.copy(entries=book.active.filter { it.date <= cutoff }).cash
-        }
+        book.balanceSeries(period, today)
     }
+    if (values.size < 2) return
     val color = if(values.last() >= values.first()) positive else negative
     Canvas(Modifier.fillMaxWidth().height(32.dp)) {
         val low = values.min()
-        val range = values.max()-low
+        val range = values.max().toDouble() - low
         val path = Path()
         val points = values.mapIndexed { i, amount ->
             val x = size.width*i/values.lastIndex
-            val y = if(range==0L) size.height/2 else size.height*(1f-(amount-low).toFloat()/range)
+            val y = if(range==0.0) size.height/2 else size.height*(1f-((amount.toDouble()-low)/range).toFloat())
             Offset(x,y)
         }
         path.moveTo(0f,points.first().y)
@@ -1026,13 +1043,14 @@ private fun Book.debtList(go: (String) -> Unit) {
                     val amount = if(d.card) balance else d.initial - balance
                     val limit = if(d.card) d.limit else d.initial
                     val label = if(d.card) "Использовано" else "Погашено"
-                    Box(Modifier.semantics { contentDescription = label + " " + percent(amount, limit) }) {
-                        progress(amount, limit, if (d.card) primary else positive)
+                    Caption(limit.rub() + "  ·  " + effective(d).rate.toLong().input() + " %")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.weight(1f).semantics { contentDescription = label + " " + percent(amount, limit) }) {
+                            progress(amount, limit, if (d.card) primary else positive)
+                        }
+                        Caption(percent(amount, limit))
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Caption(if(balance == 0L) "Нет долга" else "Платёж " + d.due.pretty())
-                        Caption(effective(d).rate.toLong().input()+" %")
-                    }
+                    Caption(if (balance == 0L) "Нет долга" else "Платёж " + d.due.pretty())
                 }
             }
         }

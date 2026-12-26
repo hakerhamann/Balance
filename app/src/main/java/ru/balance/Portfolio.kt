@@ -31,7 +31,7 @@ internal fun Book.RateHistory(debt: Debt, save: (Book) -> Unit, go: (String) -> 
     }
     val rule = contract(debt)
     Title("Ставки по договору")
-    Caption("До первой даты действует базовая ставка " + debt.rate.rateText() + ". Для прогноза берём ставку на дату платежа.")
+    Caption("До первой даты действует базовая ставка " + debt.rate.rateText() + ".")
     var removing by rememberSaveable { mutableStateOf("") }
     rule.steps.forEach { step ->
         Panel {
@@ -152,14 +152,21 @@ internal fun Book.CardRules(card: Debt, finish: (Book) -> Unit) {
         Title("Комиссия за снятие")
         val percent = parseMoney(field("Доля суммы, %", rule.percent.toLong().input(), true))
         val fixed = parseMoney(field("Плюс фиксированная сумма, ₽", rule.fixed.input(), true))
-        val valid = percent != null && percent in 0..10000 && fixed != null && fixed >= 0
+        val terms = billing(card)
+        val free = parseMoney(field("Без комиссии в месяц, ₽", terms.free.input(), true))
+        val minimum = parseMoney(field("Минимальная комиссия, ₽", terms.minimum.input(), true))
+        Caption("В пределах лимита комиссия равна нулю. С превышения берём процент и фиксированную часть, но не меньше минимума.")
+        val valid = percent != null && percent in 0..10000 && fixed != null && fixed >= 0 &&
+            free != null && free >= 0 && minimum != null && minimum >= 0
         if (valid) {
             val value = rule.copy(percent = percent!!.toInt(), fixed = fixed!!)
-            Highlight("При снятии 10 000 ₽", money(value.fee(1000000)), primary)
+            val tariff = terms.copy(free = free!!, minimum = minimum!!)
+            Highlight("Первые 10 000 ₽ за месяц", money(tariff.fee(value, 1000000)), primary)
         }
         Caption("Тариф действует на новые операции. Перед сохранением снятия можно уточнить комиссию по чеку.")
         submit("Сохранить тариф", valid) {
-            finish(withContract(card, rule.copy(cashFirst = first == 1, percent = percent!!.toInt(), fixed = fixed!!)))
+            finish(withContract(card, rule.copy(cashFirst = first == 1, percent = percent!!.toInt(), fixed = fixed!!))
+                .withBilling(card, terms.copy(free = free!!, minimum = minimum!!)))
         }
     }
 }
@@ -174,7 +181,7 @@ internal fun Book.NewRate(debt: Debt, finish: (Book) -> Unit) {
         val cash = if (debt.card) field("На снятия, %", numeric = true) else ""
         val cashRate = parseMoney(cash)
         if (debt.card) Caption("Пустое поле для снятий означает ставку покупок.")
-        Caption("Ставка применяется к платежам с указанной даты до следующего изменения. Начисления за месяц по дням не делятся.")
+        Caption("Ставка действует с указанной даты до следующего изменения. Способ начисления выбирается в карточке долга.")
         val duplicate = rule.steps.any { it.date == date }
         if (duplicate) Text("На эту дату уже задана ставка", color = negative)
         submit("Сохранить ставку", !duplicate && date.length == 10 &&
@@ -183,5 +190,26 @@ internal fun Book.NewRate(debt: Debt, finish: (Book) -> Unit) {
             val step = RateStep(date, rate!!.toInt(), cashRate?.toInt())
             finish(withContract(debt, rule.copy(steps = (rule.steps + step).sortedBy { it.date })))
         }
+    }
+}
+
+@Composable
+internal fun Book.InterestMethod(debt: Debt, finish: (Book) -> Unit) {
+    val value = billing(debt)
+    val due = LocalDate.parse(debt.due)
+    Panel {
+        Title(debt.name)
+        val daily = chips(listOf("По месяцам", "По дням"), if (value.daily) 1 else 0) == 1
+        Caption(if (daily) "Для каждого дня берём действующую ставку и число дней в году — 365 или 366."
+            else "Ставку на дату платежа делим на 12. Длина месяца не влияет на проценты.")
+        HorizontalDivider()
+        Title("Проценты за период")
+        Caption(due.minusMonths(1).plusDays(1).toString().dayLabel() + " — " + debt.due.dayLabel())
+        val monthly = remember(this@InterestMethod, debt) { periodEstimate(debt, false) }
+        val byDay = remember(this@InterestMethod, debt) { periodEstimate(debt, true) }
+        MetricPair("По месяцам, ₽", monthly.input(), "По дням, ₽", byDay.input())
+        Highlight("Выбранный расчёт", money(if (daily) byDay else monthly), primary)
+        Caption("Оценка на текущий остаток без льгот и новых операций. Проведённые платежи останутся без изменений.")
+        Action("Сохранить метод") { finish(withBilling(debt, value.copy(daily = daily))) }
     }
 }

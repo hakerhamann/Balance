@@ -199,7 +199,7 @@ private val tabs = listOf(
     Tab("more","Ещё",Icons.Outlined.MoreHoriz)
 )
 private val titles = tabs.associate { it.path to it.label } + mapOf(
-    "newRate" to "Новая ставка", "rules" to "Тариф карты",
+    "method" to "Начисление процентов", "newRate" to "Новая ставка", "rules" to "Тариф карты",
     "statements" to "Выписки и льготы", "rates" to "Ставки", "archive" to "Архив кредитов",
     "health" to "Здоровье семьи", "spending" to "Анализ расходов", "forecast" to "Календарь платежей",
     "home" to "Наши финансы", "accounts" to "Счета и банки", "budget" to "Семейный бюджет",
@@ -275,7 +275,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                                 Options(page, doc, vm, theme, go)
                             else -> {
                                 val initial = remember { doc }
-                                val editing = page in setOf("editDebt","addDebt","entry","account","pay","early","goal","contribution","budget","categories")
+                                val editing = page in setOf("rules","method","newRate","editDebt","addDebt","entry","account","pay","early","goal","contribution","budget","categories")
                                 if (editing && doc.shared && initial != doc) {
                                     Text("Семейные данные изменились. Откройте форму заново.", color = Negative)
                                     Link("Назад", back)

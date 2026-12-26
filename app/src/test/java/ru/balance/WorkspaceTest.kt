@@ -185,9 +185,18 @@ class WorkspaceTest {
         tap("Снятия")
         write("Доля суммы, %", "2,9")
         write("Плюс фиксированная сумма, ₽", "290")
+        write("Без комиссии в месяц, ₽", "3000")
+        write("Минимальная комиссия, ₽", "500")
+        ui.onNodeWithText(money(50000)).assertExists()
         capture("tariff")
         tap("Сохранить тариф")
         ui.runOnIdle { assertTrue(state.value.contract(card).cashFirst) }
+        tap("Начисление · по месяцам")
+        tap("По дням")
+        capture("method")
+        tap("Сохранить метод")
+        ui.runOnIdle { assertEquals(Billing(true, 300000, 50000), state.value.billing(card)) }
+        ui.onNodeWithText("Начисление · по дням").assertExists()
         tap("История ставок")
         tap("Добавить ставку")
         write("Годовая ставка, %", "19,5")
@@ -205,7 +214,7 @@ class WorkspaceTest {
         capture("commission")
         tap("Сохранить")
         ui.runOnIdle {
-            assertEquals(58000L, state.value.entries.last().amount)
+            assertEquals(50000L, state.value.entries.last().amount)
             assertEquals(1, state.value.feeLinks.size)
         }
     }
@@ -412,6 +421,25 @@ class WorkspaceTest {
         capture("reminders")
     }
 
+    @Test fun dailyInterestAtLargeFontInDarkMode() {
+        val sample = demo()
+        var saved: Book? = null
+        ui.setContent {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+                androidx.compose.ui.unit.Density(1f, 1.5f)) {
+                BalanceTheme("Тёмная") {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        sample.InterestMethod(sample.debts.first()) { saved = it }
+                    }
+                }
+            }
+        }
+        ui.onNodeWithText("По дням").performScrollTo().performClick()
+        ui.onNodeWithText("Сохранить метод").performScrollTo().performClick()
+        ui.runOnIdle { assertTrue(saved!!.billing(sample.debts.first()).daily) }
+        capture("methodDark")
+    }
+
     @Test fun emptyPersonalPlanningAtLargeFontInDarkMode() {
         val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
         val personal = Document("personal", 1, Book())
@@ -534,6 +562,10 @@ class WorkspaceTest {
         }
         ui.onNodeWithText("Общий баланс").assertIsDisplayed()
         capture("home")
+        ui.onNodeWithContentDescription("Скрыть баланс").performClick()
+        ui.onNodeWithText("•••••• ₽").assertExists()
+        ui.onNodeWithContentDescription("Показать баланс").performClick()
+        ui.onNodeWithText("•••••• ₽").assertDoesNotExist()
         ui.onNodeWithText("Долги").performClick()
         capture("debts")
         ui.onNodeWithText("Автомобиль").performClick()

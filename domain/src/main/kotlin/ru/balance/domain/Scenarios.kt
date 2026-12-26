@@ -38,7 +38,7 @@ fun Book.cardOptions(card: Debt, today: LocalDate = LocalDate.now()): CardOption
     val regular = forecast(card, today, false)
     val byDeadline = protectedRows.takeWhile { it.date <= status.deadline }
     val minimums = byDeadline.map { it.payment - it.extra }.total()
-    val principal = byDeadline.map { it.principal - it.extra }.total()
+    val principal = byDeadline.map { it.principal - minOf(it.principal, it.extra) }.total()
     val priority = if (contract(card).cashFirst) cardBalance(card).cash else 0L
     val days = status.daysLeft + 1
     val extra = status.additional

@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -31,6 +32,7 @@ private fun CompactPanel(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 internal fun Book.Dashboard(go: (String) -> Unit) {
+    var hidden by rememberSaveable { mutableStateOf(false) }
     val today = LocalDate.now()
     val month = monthPicker()
     val snapshot = remember(this, month) { overview(month) }
@@ -41,17 +43,24 @@ internal fun Book.Dashboard(go: (String) -> Unit) {
     }
     CompactPanel {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (current) "Общий баланс" else "На конец месяца", Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.weight(1f).clickable(
+                onClickLabel = if (hidden) "Показать баланс" else "Скрыть баланс"
+            ) { hidden = !hidden }.heightIn(min = 34.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(if (current) "Общий баланс" else "На конец месяца", style = MaterialTheme.typography.bodyMedium)
+                Icon(if (hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    if (hidden) "Показать баланс" else "Скрыть баланс", Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             val delta = snapshot.change
             val ink = if (delta >= 0) positive else negative
-            Text((if (delta > 0) "↗ +" else if (delta < 0) "↘ " else "") + money(delta),
+            if (!hidden) Text((if (delta > 0) "↗ +" else if (delta < 0) "↘ " else "") + money(delta),
                 Modifier.background(ink.copy(alpha = .09f), MaterialTheme.shapes.small)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 fontWeight = FontWeight.Bold, color = ink)
         }
-        Text(money(snapshot.balance), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-        balanceLine(this@Dashboard, month)
+        Text(if (hidden) "•••••• ₽" else money(snapshot.balance), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        if (!hidden) balanceLine(this@Dashboard, month)
     }
     CompactPanel {
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -60,12 +60,13 @@ fun Book.graceStatus(debt: Debt, today: LocalDate = LocalDate.now()): GraceStatu
 /** При приоритете снятий для сохранения льготы нужно покрыть и остаток снятий. */
 fun Book.forecast(debt: Debt, today: LocalDate = LocalDate.now(), preserve: Boolean = true): List<Installment> {
     val rule = contract(debt)
+    val daily = billing(debt).daily
     var left = remaining(debt)
-    if (!debt.card) return schedule(debt, left, rule = rule)
+    if (!debt.card) return schedule(debt, left, rule = rule, daily = daily)
     var cash = cardBalance(debt).cash
     val terms = if (!preserve) emptyList() else graceLines(debt, today)
         .filter { it.required > 0 && it.statement.deadline >= today.toString() }
-    if (terms.isEmpty() && cash == 0L) return schedule(debt, left, rule = rule)
+    if (terms.isEmpty() && cash == 0L) return schedule(debt, left, rule = rule, daily = daily)
     val due = LocalDate.parse(debt.due)
     if (due < today || debt.rate < 0 || debt.payment <= 0 || left == 0L) return emptyList()
     val rows = mutableListOf<Installment>()
@@ -81,16 +82,21 @@ fun Book.forecast(debt: Debt, today: LocalDate = LocalDate.now(), preserve: Bool
         left -= amount + priority
         return amount + priority
     }
+    var previous = due.minusMonths(1)
     repeat(MONTHS) { i ->
         val date = due.plusMonths(i.toLong())
         val key = date.toString()
         while (index < terms.size && terms[index].statement.deadline < key) {
             val day = terms[index].statement.deadline
+            val on = LocalDate.parse(day)
+            val charge = if (daily) rule.charge(debt, left, cash, deferred, previous, on, true) else 0L
+            previous = maxOf(previous, on)
             val extra = settle()
-            if (extra > 0) rows += Installment(day, extra, 0, left, extra)
+            if (extra > 0) rows += Installment(day, extra, charge, left, Math.addExact(extra, charge))
             if (left == 0L) return rows
         }
-        val interest = rule.terms(debt, date).monthlyCharge(left, cash, deferred, date)
+        val interest = rule.charge(debt, left, cash, deferred, previous, date, daily)
+        previous = date
         if (interest >= debt.payment) return emptyList()
         val principal = minOf(debt.payment - interest, left)
         val toCash = if (rule.cashFirst) minOf(principal, cash) else 0L
