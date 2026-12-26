@@ -133,34 +133,36 @@ fun Book.calendar(from: LocalDate, through: LocalDate): List<PlannedEvent> {
             plan.event(original, history[key].orEmpty(), changes[key], date)?.let(events::add)
         }
     }
-    val paid = active.filter { it.kind == Kind.PAYMENT }.groupBy { it.debtId }
-    for (debt in debts) {
-        val opening = remaining(debt)
-        var balance = opening
-        val cash = if (debt.card) cardBalance(debt).cash else 0L
-        val due = LocalDate.parse(debt.due)
-        for (i in 0L until MONTHS.toLong()) {
-            val date = due.plusMonths(i)
-            if (balance == 0L || date > through) break
-            val next = due.plusMonths(i + 1)
-            val actual = paid[debt.id].orEmpty().filter {
-                val on = LocalDate.parse(it.date)
-                on >= date && on < next
-            }
-            val outstanding = debt.payment - actual.map { it.amount }.total()
-            // Проведённый основной долг уже вычтен из balance. Повторно его не списываем.
-            if (outstanding <= 0L) continue
-            val principalPaid = actual.map { it.amount - it.interest }.total()
-            val before = Math.addExact(balance, principalPaid)
-            val split = contract(debt).cashLeft(before, opening, cash)
-            val charge = contract(debt).charge(debt, before, split, 0, due.plusMonths(i - 1), date, billing(debt).daily)
-            val interest = (charge - actual.map { it.interest }.total()).coerceAtLeast(0)
-            val amount = minOf(outstanding, Math.addExact(balance, interest))
-            if (date >= from) events += PlannedEvent(date, debt.name, Kind.PAYMENT, amount, debtId = debt.id)
-            balance -= (amount - interest).coerceAtLeast(0)
-        }
-    }
+    for (debt in debts) events.addAll(paymentEvents(debt, from, through))
     return events.sortedBy { it.date }
+}
+
+internal fun Book.paymentEvents(debt: Debt, from: LocalDate, through: LocalDate) = sequence {
+    val payments = regularPayments[debt.id].orEmpty()
+    val opening = remaining(debt)
+    var balance = opening
+    val cash = if (debt.card) cardBalance(debt).cash else 0L
+    val due = LocalDate.parse(debt.due)
+    for (i in 0L until MONTHS.toLong()) {
+        val date = due.plusMonths(i)
+        if (balance == 0L || date > through) break
+        val next = due.plusMonths(i + 1)
+        val actual = payments.filter {
+            val on = LocalDate.parse(it.date)
+            on >= date && on < next
+        }
+        val outstanding = debt.payment - actual.map { it.amount }.total()
+        // Проведённый основной долг уже вычтен из balance. Повторно его не списываем.
+        if (outstanding <= 0L) continue
+        val principalPaid = actual.map { it.amount - it.interest }.total()
+        val before = Math.addExact(balance, principalPaid)
+        val split = contract(debt).cashLeft(before, opening, cash)
+        val charge = contract(debt).charge(debt, before, split, 0, due.plusMonths(i - 1), date, billing(debt).daily, accrual(debt))
+        val interest = (charge - actual.map { it.interest }.total()).coerceAtLeast(0)
+        val amount = minOf(outstanding, Math.addExact(balance, interest))
+        if (date >= from) yield(PlannedEvent(date, debt.name, Kind.PAYMENT, amount, debtId = debt.id))
+        balance -= (amount - interest).coerceAtLeast(0)
+    }
 }
 
 fun Book.dailyForecast(today: LocalDate, through: LocalDate): List<ForecastDay> {

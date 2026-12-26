@@ -12,12 +12,10 @@ fun Book.overview(month: YearMonth): Overview {
     val first = month.atDay(1).toString()
     val last = month.atEndOfMonth().toString()
     val rows = active.filter { it.date in first..last }
-    val before = copy(entries = active.filter { it.date < first })
-    val after = copy(entries = before.entries + rows)
-    // На начало учёта есть остатки, но нет дат выдачи. Исторический долг не реконструируем.
+    val series = balanceSeries(month, month.atEndOfMonth())
     val loans = debts.filterNot { it.card }
     val principal = loans.map { it.initial }.total()
-    return Overview(after.cash, Math.subtractExact(after.cash, before.cash), rows.income(), rows.expenses(),
+    return Overview(series.last(), Math.subtractExact(series.last(), series.first()), rows.income(), rows.expenses(),
         totalDebt, principal - loans.map(::remaining).total(), principal)
 }
 
@@ -46,6 +44,12 @@ fun Book.balanceSeries(month: YearMonth, through: java.time.LocalDate): List<Lon
             own = next
         }
     }
-    var balance = accounts.map { it.opening }.total()
+    for (account in accounts) {
+        val opened = accountStarts[account.id].orEmpty()
+        if (opened > end) continue
+        val index = if (opened < start) 0 else java.time.LocalDate.parse(opened).dayOfMonth
+        changes[index] = Math.addExact(changes[index], account.opening)
+    }
+    var balance = 0L
     return changes.map { balance = Math.addExact(balance, it); balance }
 }

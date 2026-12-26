@@ -27,7 +27,8 @@ object Backup {
     private const val MOVES = 0x42414C34 // BAL4
     private const val PORTFOLIO = 0x42414C35 // BAL5
     private const val CONTRACTS = 0x42414C36 // BAL6
-    private const val MAGIC = 0x42414C37 // BAL7
+    private const val BILLING = 0x42414C37 // BAL7
+    private const val MAGIC = 0x42414C38 // BAL8
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -110,7 +111,9 @@ object Backup {
                 previous.dropLast(1) + ""","statements":[],"rates":[],"goalAccounts":{}}"""
             val contracts = if (version >= CONTRACTS) portfolio else
                 portfolio.dropLast(1) + ""","contracts":{},"feeLinks":{}}"""
-            val expected = if (version == MAGIC) contracts else contracts.dropLast(1) + ""","billingRules":{}}"""
+            val billing = if (version >= BILLING) contracts else contracts.dropLast(1) + ""","billingRules":{}}"""
+            val expected = if (version == MAGIC) billing else billing.dropLast(1) +
+                ""","accountStarts":{},"accruals":{},"cycles":{},"revisions":[],"priorTerms":[]}"""
             require(text.endsWith("}") && canonical == expected)
             validate(book)
             book

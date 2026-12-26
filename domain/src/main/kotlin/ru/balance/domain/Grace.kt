@@ -62,11 +62,11 @@ fun Book.forecast(debt: Debt, today: LocalDate = LocalDate.now(), preserve: Bool
     val rule = contract(debt)
     val daily = billing(debt).daily
     var left = remaining(debt)
-    if (!debt.card) return schedule(debt, left, rule = rule, daily = daily)
+    if (!debt.card) return schedule(debt, left, rule = rule, daily = daily, accrual = accrual(debt))
     var cash = cardBalance(debt).cash
     val terms = if (!preserve) emptyList() else graceLines(debt, today)
         .filter { it.required > 0 && it.statement.deadline >= today.toString() }
-    if (terms.isEmpty() && cash == 0L) return schedule(debt, left, rule = rule, daily = daily)
+    if (terms.isEmpty() && cash == 0L) return schedule(debt, left, rule = rule, daily = daily, accrual = accrual(debt))
     val due = LocalDate.parse(debt.due)
     if (due < today || debt.rate < 0 || debt.payment <= 0 || left == 0L) return emptyList()
     val rows = mutableListOf<Installment>()
@@ -89,13 +89,13 @@ fun Book.forecast(debt: Debt, today: LocalDate = LocalDate.now(), preserve: Bool
         while (index < terms.size && terms[index].statement.deadline < key) {
             val day = terms[index].statement.deadline
             val on = LocalDate.parse(day)
-            val charge = if (daily) rule.charge(debt, left, cash, deferred, previous, on, true) else 0L
+            val charge = if (daily) rule.charge(debt, left, cash, deferred, previous, on, true, accrual(debt)) else 0L
             previous = maxOf(previous, on)
             val extra = settle()
             if (extra > 0) rows += Installment(day, extra, charge, left, Math.addExact(extra, charge))
             if (left == 0L) return rows
         }
-        val interest = rule.charge(debt, left, cash, deferred, previous, date, daily)
+        val interest = rule.charge(debt, left, cash, deferred, previous, date, daily, accrual(debt))
         previous = date
         if (interest >= debt.payment) return emptyList()
         val principal = minOf(debt.payment - interest, left)

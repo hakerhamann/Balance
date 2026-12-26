@@ -17,7 +17,8 @@ fun Book.withDebt(item: Debt, opened: String, today: LocalDate = LocalDate.now()
     } else rates
     val starts = if (opened.isEmpty()) debtStarts - item.id else debtStarts + (item.id to opened)
     return copy(debts = if (old == null) debts + item else debts.map { if (it.id == item.id) item else it },
-        debtStarts = starts, rates = history).checked()
+        debtStarts = starts, rates = history,
+        priorTerms = if (old != null && item != old) priorTerms + old else priorTerms).checked()
 }
 
 fun Book.archivedLoans() = debts.filter { !it.card && remaining(it) == 0L }

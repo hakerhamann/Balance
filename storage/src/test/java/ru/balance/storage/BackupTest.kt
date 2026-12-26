@@ -25,10 +25,11 @@ class BackupTest {
 
     @Test fun acceptsOriginalVersionWithoutPlanningFields() {
         val json = """{"accounts":[],"debts":[],"entries":[],"goals":[],"limits":{},"incomePlan":2500,"members":["Я"],"categories":["Дом"]}"""
-        for (version in listOf("BAL1", "BAL2", "BAL3", "BAL4", "BAL5", "BAL6")) {
+        for (version in listOf("BAL1", "BAL2", "BAL3", "BAL4", "BAL5", "BAL6", "BAL7")) {
             val payload = when (version) {
                 "BAL1" -> json
                 "BAL2" -> json.dropLast(1) + ""","plans":[]}"""
+                "BAL7" -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{},"moves":[],"statements":[],"rates":[],"goalAccounts":{},"contracts":{},"feeLinks":{},"billingRules":{}}"""
                 "BAL6" -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{},"moves":[],"statements":[],"rates":[],"goalAccounts":{},"contracts":{},"feeLinks":{}}"""
                 "BAL5" -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{},"moves":[],"statements":[],"rates":[],"goalAccounts":{}}"""
                 "BAL4" -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{},"moves":[]}"""
@@ -66,9 +67,12 @@ class BackupTest {
             .copy(statements = listOf(Statement(card.id, day.toString(), day.plusMonths(2).toString(), 500)))
             .withContract(card, Contract(true, 200, 30, listOf(RateStep(day.toString(), 2700, 3300))))
             .withBilling(card, Billing(true, 5000, 800))
+            .copy(accruals = mapOf(card.id to Accrual(360, true)),
+                cycles = mapOf(card.id to CardCycle("2026-01-01", "2026-01-31", "2026-02-10", 50)),
+                accountStarts = mapOf(sample.accounts.first().id to "2020-01-01"))
             .withdraw(Entry(Kind.WITHDRAWAL, 800, old.accounts.first().id, day.toString(), debtId = card.id), 40, true)
         val updated = encode(portfolio)
-        assertEquals("BAL7", String(updated, 0, 4))
+        assertEquals("BAL8", String(updated, 0, 4))
         assertEquals(portfolio, restore(updated))
     }
 

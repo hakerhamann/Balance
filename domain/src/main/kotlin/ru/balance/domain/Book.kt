@@ -125,7 +125,12 @@ data class Book(
     val goalAccounts: Map<String, String> = emptyMap(),
     val contracts: Map<String, Contract> = emptyMap(),
     val feeLinks: Map<String, String> = emptyMap(),
-    val billingRules: Map<String, Billing> = emptyMap()
+    val billingRules: Map<String, Billing> = emptyMap(),
+    val accountStarts: Map<String, String> = emptyMap(),
+    val accruals: Map<String, Accrual> = emptyMap(),
+    val cycles: Map<String, CardCycle> = emptyMap(),
+    val revisions: List<Entry> = emptyList(),
+    val priorTerms: List<Debt> = emptyList()
 ) {
     init {
         require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }
@@ -133,19 +138,29 @@ data class Book(
         require(debts.distinctBy { it.id }.size == debts.size)
     }
 
-    val active: List<Entry> get() = entries.filterNot { it.cancelled }
+    val active: List<Entry> by lazy { entries.filterNot { it.cancelled } }
 
-    fun balance(account: Account): Long = Math.addExact(account.opening, active.map {
-        when (account.id) {
-            it.accountId -> it.accountDelta
-            it.toId -> it.amount
-            else -> 0L
+    // Индексы принадлежат неизменяемому снимку. При copy строятся заново.
+    internal val regularPayments by lazy {
+        active.filter { it.kind == Kind.PAYMENT && !it.id.startsWith("early|") }.groupBy { it.debtId }
+    }
+
+    private val movements by lazy {
+        val accounts = mutableMapOf<String, Long>()
+        val debts = mutableMapOf<String, Long>()
+        fun MutableMap<String, Long>.add(id: String, delta: Long) {
+            if (id.isNotEmpty()) put(id, Math.addExact(get(id) ?: 0L, delta))
         }
-    }.total())
+        active.forEach {
+            accounts.add(it.accountId, it.accountDelta)
+            accounts.add(it.toId, it.amount)
+            debts.add(it.debtId, it.debtDelta)
+        }
+        accounts to debts
+    }
 
-    private fun outstanding(debt: Debt) = Math.addExact(
-        debt.opening, active.filter { it.debtId == debt.id }.map { it.debtDelta }.total()
-    )
+    fun balance(account: Account) = Math.addExact(account.opening, movements.first[account.id] ?: 0L)
+    private fun outstanding(debt: Debt) = Math.addExact(debt.opening, movements.second[debt.id] ?: 0L)
 
     fun remaining(debt: Debt) = outstanding(debt).coerceAtLeast(0L)
     fun ownOnCard(debt: Debt) = if (debt.card) Math.negateExact(outstanding(debt).coerceAtMost(0L)) else 0L
@@ -195,6 +210,7 @@ data class Book(
     }
 
     fun checked(): Book {
+        validateUpdates()
         validatePlans()
         validatePeriods()
         validatePortfolio()

@@ -63,20 +63,21 @@ fun schedule(
     policy: InterestPolicy = MonthlyInterest,
     cash: Long = 0,
     rule: Contract = Contract(),
-    daily: Boolean = false
+    daily: Boolean = false,
+    accrual: Accrual = Accrual()
 ): List<Installment> {
     if (balance <= 0 || debt.rate < 0 || debt.payment <= 0 || extra < 0) return emptyList()
     val due = runCatching { LocalDate.parse(debt.due) }.getOrNull() ?: return emptyList()
     val from = runCatching { LocalDate.parse(extraDate) }.getOrNull() ?: return emptyList()
     if (extra > 0 && from < due.minusMonths(1)) return emptyList()
     val recalculate = reducePayment && extra > 0
-    val term = if (recalculate) schedule(debt, balance, policy = policy, cash = cash, rule = rule, daily = daily).size else 0
+    val term = if (recalculate) schedule(debt, balance, policy = policy, cash = cash, rule = rule, daily = daily, accrual = accrual).size else 0
     if (recalculate && term == 0) return emptyList()
     val rows = mutableListOf<Installment>()
     var left = balance
     fun accrued(days: Long, period: Long, date: LocalDate): Long {
         val withdrawal = rule.cashLeft(left, balance, cash)
-        if (daily) return rule.charge(debt, left, withdrawal, 0, date.minusDays(days), date, true)
+        if (daily) return rule.charge(debt, left, withdrawal, 0, date.minusDays(days), date, true, accrual)
         val current = rule.terms(debt, date)
         return Math.addExact(partialInterest(left - withdrawal, current.rate, days, period),
             partialInterest(withdrawal, current.cashRate ?: current.rate, days, period))
@@ -95,7 +96,7 @@ fun schedule(
                 val previous = due.plusMonths((term - months + step - 1).toLong())
                 val start = if (daily && step == 0) maxOf(previous, from) else previous
                 val principal = candidate - rule.charge(debt, rest,
-                    rule.cashLeft(rest, balance, cash), 0, start, on, daily)
+                    rule.cashLeft(rest, balance, cash), 0, start, on, daily, accrual)
                 if (principal <= 0L) break
                 rest -= minOf(rest, principal)
                 if (rest == 0L) break
@@ -127,7 +128,7 @@ fun schedule(
             }
             accrued(days - elapsed, days, date)
         } else if (policy === MonthlyInterest) rule.charge(debt, left,
-            rule.cashLeft(left, balance, cash), 0, due.plusMonths(i - 1L), date, daily)
+            rule.cashLeft(left, balance, cash), 0, due.plusMonths(i - 1L), date, daily, accrual)
         else policy.charge(left, rule.terms(debt, date).rate, date)
         val last = term == i + 1
         if (payment <= interest && !last) return emptyList()
@@ -167,9 +168,9 @@ fun Book.compareEarly(
     if (whenPaid < today || amount <= 0 || debt.due < today.toString()) return null
     val left = remaining(debt)
     val cash = if (debt.card) cardBalance(debt).cash else 0L
-    val before = schedule(debt, left, cash = cash, rule = contract(debt), daily = billing(debt).daily)
+    val before = schedule(debt, left, cash = cash, rule = contract(debt), daily = billing(debt).daily, accrual = accrual(debt))
     if (before.isEmpty() || date >= before.last().date) return null
-    val after = schedule(debt, left, amount, reducePayment, date, cash = cash, rule = contract(debt), daily = billing(debt).daily)
+    val after = schedule(debt, left, amount, reducePayment, date, cash = cash, rule = contract(debt), daily = billing(debt).daily, accrual = accrual(debt))
     val applied = after.firstOrNull { it.extra > 0 }?.extra ?: return null
     val saved = before.map { it.interest }.total() - after.map { it.interest }.total()
     return EarlyComparison(
@@ -226,7 +227,7 @@ fun Book.plan(
                 val cash = rule.cashLeft(left, opening[index], withdrawals[index])
                 val previous = dates[index].plusMonths(month - first[index] - 1)
                 val interest = if (policy === MonthlyInterest)
-                    rule.charge(debt, left, cash, 0, previous, date, billing(debt).daily)
+                    rule.charge(debt, left, cash, 0, previous, date, billing(debt).daily, accrual(debt))
                     else policy.charge(left, rule.terms(debt, date).rate, date)
                 if (interest >= debt.payment) return null
                 val paid = minOf(left, debt.payment - interest)
