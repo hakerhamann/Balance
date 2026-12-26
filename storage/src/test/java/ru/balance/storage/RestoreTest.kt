@@ -21,6 +21,7 @@ class RestoreTest {
             val day = java.time.LocalDate.parse(loaded.book.plans.first().start)
             val updated = loaded.book.withBudget(java.time.YearMonth.from(day), BudgetSettings(123, emptyMap()))
                 .changeOccurrence(loaded.book.plans.first().id, day, 451)
+                .moveOccurrence(loaded.book.plans.first().id, day, day.plusDays(3))
             val initial = local.save(loaded, updated)
             assertEquals(updated, local.open("demo").book)
             val replaced = local.restore(initial, Book())

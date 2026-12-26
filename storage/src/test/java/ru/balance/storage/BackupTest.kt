@@ -25,8 +25,12 @@ class BackupTest {
 
     @Test fun acceptsOriginalVersionWithoutPlanningFields() {
         val json = """{"accounts":[],"debts":[],"entries":[],"goals":[],"limits":{},"incomePlan":2500,"members":["Я"],"categories":["Дом"]}"""
-        for (version in listOf("BAL1", "BAL2")) {
-            val payload = if (version == "BAL1") json else json.dropLast(1) + ""","plans":[]}"""
+        for (version in listOf("BAL1", "BAL2", "BAL3")) {
+            val payload = when (version) {
+                "BAL1" -> json
+                "BAL2" -> json.dropLast(1) + ""","plans":[]}"""
+                else -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{}}"""
+            }
             assertEquals(Book(incomePlan = 2500, categories = listOf("Дом")), legacy(version, payload))
         }
     }
@@ -51,9 +55,10 @@ class BackupTest {
         val sample = demo(day)
         val old = sample.copy(debtStarts = mapOf(sample.debts.first().id to "2025-01-01"))
             .withBudget(java.time.YearMonth.from(day), BudgetSettings(777, mapOf("Дом" to 55)))
-            .changeOccurrence(sample.plans.first().id, day, null)
+            .changeOccurrence(sample.plans.first().id, day, 525)
+            .moveOccurrence(sample.plans.first().id, day, day.plusDays(2))
         val updated = encode(old)
-        assertEquals("BAL3", String(updated, 0, 4))
+        assertEquals("BAL4", String(updated, 0, 4))
         assertEquals(old, restore(updated))
     }
 

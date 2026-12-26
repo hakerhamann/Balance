@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.rounded.*
@@ -70,7 +71,9 @@ internal fun chips(options: List<String>, initial: Int = 0, columns: Int = Int.M
         horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
         options.forEachIndexed { index, label ->
             FilterChip(selected = valid == index, onClick = { selected = index },
-                shape = CircleShape,
+                shape = MaterialTheme.shapes.medium,
+                border = FilterChipDefaults.filterChipBorder(enabled = true, selected = valid == index,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .65f)),
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = primary,
                     selectedLabelColor = MaterialTheme.colorScheme.onPrimary),
@@ -259,6 +262,7 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
                 Caption("Из плана доходов вычтены фактические и ожидаемые расходы и платежи за выбранный месяц.")
                 Link("Календарь платежей") { go("calendar:" + month) }
             }
+            CopyBudget(month, save)
             Title("Лимиты на месяц")
             if (summary.allowances.isEmpty()) Caption("Выберите категорию и задайте первый лимит ниже.")
             summary.allowances.forEach { line ->
@@ -416,9 +420,26 @@ private fun Book.history(list: List<Entry>, save: (Book)->Unit, heading: String 
     var selected by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf(false) }
     list.asReversed().sortedByDescending { it.date }.forEach { e ->
-        Column(Modifier.fillMaxWidth().clickable { selected=e.id; error=false }.padding(vertical=6.dp)) {
-            metric(e.category, e.amount.rub(), if(e.kind==Kind.INCOME || e.kind==Kind.REFUND) positive else MaterialTheme.colorScheme.onSurface)
-            Text(listOf(e.date.pretty(),e.member,kinds.getValue(e.kind)).joinToString(" · "),style=MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth().clickable { selected=e.id; error=false }.padding(vertical=6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val credit = e.kind == Kind.INCOME || e.kind == Kind.REFUND
+            val icon = when {
+                credit -> Icons.Rounded.ArrowDownward to positive
+                e.kind == Kind.PAYMENT -> Icons.Rounded.CreditCard to primary
+                e.category == "Дом" -> Icons.Rounded.Home to negative
+                e.category == "Продукты" -> Icons.Rounded.ShoppingCart to primary
+                e.category == "Здоровье" -> Icons.Rounded.Favorite to negative
+                e.category == "Транспорт" -> Icons.Rounded.DirectionsCar to Color(0xFFCA8208)
+                e.category == "Отдых" -> Icons.Rounded.Restaurant to Color(0xFF8962D9)
+                else -> Icons.AutoMirrored.Rounded.ReceiptLong to primary
+            }
+            Icon(icon.first, null, Modifier.background(icon.second.copy(alpha=.1f), MaterialTheme.shapes.small)
+                .padding(7.dp).size(20.dp), tint = icon.second)
+            Column(Modifier.weight(1f)) {
+                val sign = if (credit) "+" else if (e.kind == Kind.EXPENSE || e.kind == Kind.PAYMENT) "−" else ""
+                metric(e.category, sign + e.amount.rub(), if(credit) positive else MaterialTheme.colorScheme.onSurface)
+                Caption(listOf(e.date.pretty(),e.member,kinds.getValue(e.kind)).filter { it.isNotBlank() }.joinToString(" · "))
+            }
         }
     }
     val e = list.find { it.id==selected } ?: return
@@ -709,6 +730,11 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
             if (!grace.expired && !grace.covered) {
                 MetricPair("Осталось внести", grace.required.rub(), "Сверх минимумов", grace.additional.rub())
             }
+            if (!grace.expired && !grace.covered) {
+                val options = remember(this@detail, d, today) { cardOptions(d, today) }
+                if (options != null) options.CardBreakdown()
+                else Caption("Для сравнения обновите ближайшую дату и сумму минимального платежа.")
+            }
             Caption(if (d.graceSince.isEmpty()) "Сумма обновляется вручную. Сверьте её с банком."
                 else "Учтены погашения основного долга с " + d.graceSince.pretty() + ". Сверьте сумму с банком.")
         }
@@ -814,9 +840,10 @@ private fun Book.calculator(id: String) {
             val date = field("Дата внесения", maxOf(d.due, LocalDate.now().toString()))
             val reduce = chips(listOf("Сократить срок", "Снизить платёж")) == 1
             Caption("Предварительный расчёт по обычной ставке без льгот, комиссий и страховок.")
-            val comparison = remember(this@calculator, d, amount, reduce, date) {
-                amount.amount()?.let { compareEarly(d, it, date, reduce) }
+            val scenarios = remember(this@calculator, d, amount, date) {
+                amount.amount()?.let { earlyOptions(d, it, date) }
             }
+            val comparison = if (reduce) scenarios?.lower else scenarios?.shorter
             if (amount.isBlank()) Caption("Укажите сумму досрочного платежа для сравнения.")
             else if (comparison == null) Text(
                 "Дата в формате ГГГГ-ММ-ДД должна быть не раньше сегодняшнего дня и начала расчётного периода, до последнего платежа. Проверьте сумму с учётом начисленных процентов.",
@@ -829,6 +856,7 @@ private fun Book.calculator(id: String) {
                 metric("Следующий платёж", comparison.nextPayment.rub())
                 metric("Сокращение срока", comparison.monthsSaved.toString()+" мес.")
                 savings(comparison.savings)
+                scenarios?.SideBySide()
                 if (toggle("Сравнить графики")) {
                     val original = chips(listOf("Исходный", "С доплатой")) == 0
                     key(original) { installmentList(if (original) comparison.before else comparison.after) }
@@ -884,9 +912,9 @@ private fun Book.debtList(go: (String) -> Unit) {
                 Caption("Общая задолженность")
                 Text(totalDebt.rub(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).background(positive.copy(alpha=.09f), MaterialTheme.shapes.small).padding(7.dp)) {
                 Caption("Ср. ставка")
-                Title(weightedRate.toLong().input()+" %")
+                Text(weightedRate.toLong().input()+" %", color = positive, fontWeight = FontWeight.Bold)
             }
             Box {
                 IconButton({ expanded = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Сортировка", tint = primary) }
@@ -926,14 +954,14 @@ private fun Book.debtList(go: (String) -> Unit) {
                 d.icon(color)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(d.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(d.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(balance.rub(), fontWeight = FontWeight.Bold)
                     }
                     val amount = if(d.card) balance else d.initial - balance
                     val limit = if(d.card) d.limit else d.initial
                     val label = if(d.card) "Использовано" else "Погашено"
                     Box(Modifier.semantics { contentDescription = label + " " + percent(amount, limit) }) {
-                        progress(amount, limit, color)
+                        progress(amount, limit, if (d.card) primary else positive)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Caption(if(balance == 0L) "Нет долга" else "Платёж " + d.due.pretty())

@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.*
@@ -216,10 +217,19 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val holder = rememberSaveableStateHolder()
     Scaffold(bottomBar = {
-        NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+        NavigationBar(modifier = Modifier.navigationBarsPadding().height(68.dp), windowInsets = WindowInsets(0), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
             tabs.forEachIndexed { index, tab ->
                 NavigationBarItem(selected == index, { selected = index },
-                    icon = { Icon(tab.image, null) },
+                    icon = {
+                        val image = if (selected != index) tab.image else when (tab.path) {
+                            "home" -> Icons.Filled.Home
+                            "debts" -> Icons.Filled.CreditCard
+                            "expenses" -> Icons.Filled.ShoppingBag
+                            "analytics" -> Icons.Filled.BarChart
+                            else -> tab.image
+                        }
+                        Icon(image, null)
+                    },
                     label = { Text(tab.label, fontSize = 10.sp, maxLines = 1) },
                     colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
                         indicatorColor = MaterialTheme.colorScheme.surface, selectedTextColor = MaterialTheme.colorScheme.primary))
@@ -237,7 +247,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                     val route = stack.arguments!!.getString("route")!!
                     val page = route.substringBefore(':')
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Gutter),
-                        verticalArrangement = Arrangement.spacedBy(if (page == "home") 9.dp else 14.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(if (page == "home") 9.dp else 12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (route != root) IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад") }
                             if (page == "home") {

@@ -207,8 +207,7 @@ private fun Book.eventRow(
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
         when {
             debt -> go("debt:" + item.debtId)
-            local && (item.date <= today || recurring) -> confirm = !confirm
-            local -> go("addPlan:" + item.planId)
+            local -> confirm = !confirm
         }
     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(when {
@@ -218,6 +217,7 @@ private fun Book.eventRow(
         }, null, Modifier.background(accent.copy(alpha = .09f), CircleShape).padding(7.dp).size(18.dp), tint = accent)
         Column(Modifier.weight(1f)) {
             Text(item.title, fontWeight = FontWeight.SemiBold)
+            if (item.original != item.date) Caption("Перенос с " + item.original.format(shortDate))
             val date = item.date.format(shortDate)
             when {
                 item.date < today -> Text("$date · дата прошла", style = MaterialTheme.typography.bodySmall, color = negative)
@@ -244,12 +244,31 @@ private fun Book.eventRow(
                 parseMoney(field("Сумма на эту дату, ₽", BigDecimal.valueOf(item.amount, 2).toPlainString().replace('.', ','), true))
             }
             submit("Изменить сумму", amount != null && amount > 0) {
-                save(changeOccurrence(item.planId, item.date, amount))
+                save(changeOccurrence(item.planId, item.original, amount))
                 confirm = false
             }
-            Link("Пропустить эту дату") { save(changeOccurrence(item.planId, item.date, null)) }
-            Link("Изменить всю серию") { go("addPlan:" + item.planId) }
+            Link("Пропустить эту дату") { save(changeOccurrence(item.planId, item.original, null)) }
         }
+        var moving by rememberSaveable { mutableStateOf(false) }
+        if (moving) {
+            val text = field("Новая дата (ГГГГ-ММ-ДД)", item.date.toString())
+            val target = runCatching { LocalDate.parse(text) }.getOrNull()
+            val candidate = remember(this, item, target) {
+                if (target == null || target == item.date) null
+                else runCatching { moveOccurrence(item.planId, item.original, target) }.getOrNull()
+            }
+            if (candidate == null) Caption("Выберите другой день без повторения этой серии.")
+            Button({
+                candidate?.let {
+                    save(it)
+                    if (YearMonth.from(target) != YearMonth.from(item.date)) go("calendar:" + target)
+                }
+            }, enabled = candidate != null, modifier = Modifier.fillMaxWidth()) { Text("Подтвердить перенос") }
+        } else Link("Перенести на другую дату") { moving = true }
+        if (item.date != item.original) Link("Вернуть на исходную дату") {
+            save(moveOccurrence(item.planId, item.original, item.original))
+        }
+        Link(if (recurring) "Изменить всю серию" else "Изменить план") { go("addPlan:" + item.planId) }
         Link("Отмена") { confirm = false }
     }
 }
@@ -335,7 +354,14 @@ private fun Book.planList(save: (Book) -> Unit, go: (String) -> Unit) {
                 if (account == null || account.archived) {
                     Text("Вне прогноза. Выберите действующий счёт.", color = negative)
                 }
-                exceptions.filter { it.planId == item.id }.sortedBy { it.date }.forEach { change ->
+                moves.filter { it.planId == item.id && !posted(item.id, it.original) }.forEach { move ->
+                    Caption("Перенос · " + move.original + " → " + move.target)
+                    Link("Отменить перенос") {
+                        val original = LocalDate.parse(move.original)
+                        save(moveOccurrence(item.id, original, original))
+                    }
+                }
+                exceptions.filter { it.planId == item.id && !posted(item.id, it.date) }.sortedBy { it.date }.forEach { change ->
                     Caption(change.date + " · " + (change.amount?.let(::money) ?: "Пропуск"))
                     Link("Сбросить исключение") { save(copy(exceptions = exceptions - change)) }
                 }

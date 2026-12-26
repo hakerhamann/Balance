@@ -30,7 +30,8 @@ data class PlannedEvent(
     val planId: String = "",
     val debtId: String = "",
     internal val attempt: Int = 0,
-    internal val source: Planned? = null
+    internal val source: Planned? = null,
+    val original: LocalDate = date
 )
 
 data class ForecastDay(
@@ -72,7 +73,7 @@ fun Book.withPlan(item: Planned): Book {
     return copy(plans = next).checked()
 }
 
-fun Book.removePlan(id: String): Book = copy(plans = plans.filterNot { it.id == id }, exceptions = exceptions.filterNot { it.planId == id })
+fun Book.removePlan(id: String): Book = copy(moves = moves.filterNot { it.planId == id }, plans = plans.filterNot { it.id == id }, exceptions = exceptions.filterNot { it.planId == id })
 
 internal fun Planned.occurs(date: LocalDate): Boolean {
     val first = LocalDate.parse(start)
@@ -85,31 +86,31 @@ internal fun Planned.occurs(date: LocalDate): Boolean {
     }
 }
 
-private fun Planned.event(date: LocalDate, history: List<Entry>, change: Occurrence?): PlannedEvent? {
+private fun Planned.event(date: LocalDate, history: List<Entry>, change: Occurrence?, target: LocalDate): PlannedEvent? {
     if (!occurs(date) || history.any { !it.cancelled }) return null
     val actual = if (change == null) amount else change.amount ?: return null
-    return PlannedEvent(date, title, kind, actual, id, attempt = history.size, source = this)
+    return PlannedEvent(target, title, kind, actual, id, attempt = history.size, source = this, original = date)
 }
 
 /** Повтор той же команды, даже после отмены, никогда не создаёт вторую запись. */
 fun Book.confirmPlan(event: PlannedEvent, today: LocalDate = LocalDate.now()): Book {
     require(event.date <= today) { "Будущая операция пока недоступна" }
-    val key = "plan|${event.planId}|${event.date}|${event.attempt}"
+    val key = "plan|${event.planId}|${event.original}|${event.attempt}"
     if (entries.any { it.id == key }) return this
     val plan = requireNotNull(plans.singleOrNull { it.id == event.planId }) { "План удалён" }
-    val history = entries.filter { it.plannedId == plan.id && it.date == event.date.toString() }
-    require(plan.event(event.date, history, exceptions.find { it.planId == plan.id && it.date == event.date.toString() }) == event) { "План изменился. Откройте календарь заново" }
+    require(calendar(event.date, event.date).any { it == event }) { "План изменился. Откройте календарь заново" }
     return post(Entry(plan.kind, event.amount, plan.accountId, event.date.toString(),
         plan.category, plan.member.ifEmpty { members.first() }, comment = plan.title, id = key))
 }
 
 fun Book.confirmPlan(id: String, date: LocalDate, today: LocalDate = LocalDate.now()): Book {
-    val plan = requireNotNull(plans.find { it.id == id }) { "План удалён" }
-    require(plan.occurs(date)) { "Нет операции на эту дату" }
-    val history = entries.filter { it.plannedId == id && it.date == date.toString() }
-    // Для повторного проведения после отмены нужна новая команда из обновлённого календаря.
-    if (history.isNotEmpty()) return this
-    return confirmPlan(requireNotNull(plan.event(date, history, exceptions.find { it.planId == id && it.date == date.toString() })), today)
+    val day = date.toString()
+    val original = moves.find { it.planId == id && it.target == day }?.original ?: day
+    if (entries.any { it.plannedId == id && it.originalDay == original }) return this
+    val event = requireNotNull(calendar(date, date).singleOrNull { it.planId == id && id.isNotEmpty() }) {
+        "Нет операции на эту дату"
+    }
+    return confirmPlan(event, today)
 }
 
 /** Диапазон замкнутый. По картам в общий бюджет входит обязательный минимум без доплаты за льготу. */
@@ -117,14 +118,19 @@ fun Book.calendar(from: LocalDate, through: LocalDate): List<PlannedEvent> {
     val span = ChronoUnit.DAYS.between(from, through)
     require(span in 0L..365L) { "Укажите интервал до 366 дней" }
     val events = mutableListOf<PlannedEvent>()
-    val history = entries.filter { it.plannedId != null }.groupBy { it.plannedId to it.date }
+    val history = entries.filter { it.plannedId != null }.groupBy { it.plannedId to it.originalDay }
     val changes = exceptions.associateBy { it.planId to it.date }
+    val moved = moves.map { it.planId to it.original }.toSet()
+    val targets = moves.associateBy { it.planId to it.target }
     val enabled = accounts.filterNot { it.archived }.map { it.id }.toSet()
     plans.filter { it.accountId in enabled }.forEach { plan ->
         for (day in 0L..span) {
             val date = from.plusDays(day)
-            val key = plan.id to date.toString()
-            plan.event(date, history[key].orEmpty(), changes[key])?.let(events::add)
+            val target = plan.id to date.toString()
+            if (target in moved) continue
+            val original = targets[target]?.let { LocalDate.parse(it.original) } ?: date
+            val key = plan.id to original.toString()
+            plan.event(original, history[key].orEmpty(), changes[key], date)?.let(events::add)
         }
     }
     val paid = active.filter { it.kind == Kind.PAYMENT }.groupBy { it.debtId }

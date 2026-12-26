@@ -118,7 +118,8 @@ data class Book(
     val plans: List<Planned> = emptyList(),
     val budgets: Map<String, BudgetSettings> = emptyMap(),
     val exceptions: List<Occurrence> = emptyList(),
-    val debtStarts: Map<String, String> = emptyMap()
+    val debtStarts: Map<String, String> = emptyMap(),
+    val moves: List<PlanMove> = emptyList()
 ) {
     init {
         require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }

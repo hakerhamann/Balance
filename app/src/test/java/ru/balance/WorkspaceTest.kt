@@ -180,6 +180,17 @@ class WorkspaceTest {
         tap("Вернуть общие настройки")
         tap("Сбросить настройки месяца")
         ui.runOnIdle { assertTrue(state.value.budgets.isEmpty()) }
+        tap("Скопировать из другого месяца")
+        val apply = ui.onNodeWithText("Скопировать на ", substring = true)
+        apply.performScrollTo()
+        capture("copyBudget")
+        apply.performClick()
+        ui.onNodeWithContentDescription("Предыдущий месяц").performScrollTo()
+        capture("copied")
+        ui.runOnIdle {
+            assertEquals(state.value.incomePlan, state.value.budgets.values.single().income)
+            assertEquals(state.value.limits, state.value.budgets.values.single().limits)
+        }
     }
 
     @Test fun calendarChangesOnlySelectedDate() {
@@ -205,7 +216,19 @@ class WorkspaceTest {
         capture("skipped")
         tap("Вернуть в календарь")
         ui.runOnIdle { assertTrue(state.value.exceptions.isEmpty()) }
-        ui.onNodeWithText("Связь").assertExists()
+        tap("Связь")
+        tap("Перенести на другую дату")
+        val today = java.time.LocalDate.now()
+        val target = if (today.dayOfMonth == 1) today.plusDays(2) else today.minusDays(1)
+        ui.onNodeWithText("Новая дата (ГГГГ-ММ-ДД)").performScrollTo().performTextReplacement(target.toString())
+        ui.onNodeWithText("Подтвердить перенос").performScrollTo()
+        capture("move")
+        tap("Подтвердить перенос")
+        ui.onNodeWithText("Перенос с ", substring = true).performScrollTo()
+        capture("moved")
+        tap("Связь")
+        tap("Вернуть на исходную дату")
+        ui.runOnIdle { assertTrue(state.value.moves.isEmpty()) }
     }
 
     @Test fun planningScreensAndMonthlyBudget() {
@@ -404,6 +427,8 @@ class WorkspaceTest {
         ui.onAllNodes(hasSetTextAction())[0].performTextInput("50000")
         ui.onNodeWithText("Прогноз погашения").assertExists()
         capture("calculator")
+        ui.onNodeWithText("Сравнить графики").performScrollTo()
+        capture("both")
         ui.onNodeWithText("Снизить платёж").performClick()
         ui.onNodeWithText("Следующий платёж").assertExists()
         ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
@@ -411,7 +436,10 @@ class WorkspaceTest {
         ui.onNodeWithText("Покупки").performScrollTo().performClick()
         ui.onNodeWithText("Льготный период").assertExists()
         capture("card")
-        ui.onNodeWithText("Без льготы").performScrollTo().performClick()
+        ui.onNodeWithText("Проценты до закрытия").performScrollTo()
+        ui.onNodeWithText("Внести платёж").performScrollTo()
+        capture("cardOptions")
+        ui.onNode(hasText("Без льготы") and hasClickAction()).performScrollTo().performClick()
         ui.onNodeWithText("Будущие проценты").assertExists()
         ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         ui.onNodeWithText("План погашения").performScrollTo().performClick()
