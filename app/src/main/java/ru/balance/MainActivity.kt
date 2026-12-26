@@ -196,6 +196,7 @@ private val tabs = listOf(
     Tab("more","Ещё",Icons.Outlined.MoreHoriz)
 )
 private val titles = tabs.associate { it.path to it.label } + mapOf(
+    "health" to "Здоровье семьи", "spending" to "Анализ расходов", "forecast" to "Календарь платежей",
     "home" to "Наши финансы", "accounts" to "Счета и банки", "budget" to "Семейный бюджет",
     "goals" to "Финансовые цели", "calendar" to "Календарь платежей",
     "planned" to "Плановые операции", "addPlan" to "Плановая операция", "plan" to "План погашения",
@@ -234,7 +235,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                     val route = stack.arguments!!.getString("route")!!
                     val page = route.substringBefore(':')
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Gutter),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(if (page == "home") 9.dp else 14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (route != root) IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад") }
                             if (page == "home") {

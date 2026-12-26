@@ -48,9 +48,9 @@ internal fun Book.Planning(
 ) {
     val today = LocalDate.now()
     when {
-        route.substringBefore(':') == "calendar" -> {
+        route.substringBefore(':') == "calendar" || route == "forecast" -> {
             val focus = route.substringAfter(':', "").takeIf { it.isNotEmpty() }?.let { LocalDate.parse(it) }
-            val mode = chips(listOf("Календарь", "Прогноз по дням"))
+            val mode = chips(listOf("Календарь", "Прогноз по дням"), if (route == "forecast") 1 else 0)
             if (local) {
                 OutlinedButton({ go("planned") }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
                     Icon(Icons.Rounded.Repeat, null, Modifier.size(18.dp))

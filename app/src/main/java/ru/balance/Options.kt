@@ -149,6 +149,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
             Panel {
                 Item(Icons.Outlined.People,"Мы вместе") { go("family") }
                 Item(Icons.Outlined.AccountBalanceWallet,"Счета и банки") { go("accounts") }
+                Item(Icons.Outlined.FavoriteBorder,"Здоровье семьи") { go("health") }
                 Item(Icons.Outlined.PieChart,"Семейный бюджет") { go("budget") }
                 Item(Icons.Outlined.Flag,"Финансовые цели") { go("goals") }
                 Item(Icons.Outlined.ShoppingBag,"Спонтанные покупки") { go("spontaneous") }
@@ -227,6 +228,6 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "security" -> SecurityOptions()
         "export" -> ExportOptions(doc)
-        "about" -> Panel { Title("Баланс · 0.4"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
+        "about" -> Panel { Title("Баланс · 0.5"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
     }
 }

@@ -220,6 +220,80 @@ class WorkspaceTest {
         ui.onNodeWithText("Интернет").assertExists()
     }
 
+    @Test fun householdInsightsAndReserveScenario() {
+        val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
+        val doc = Document("demo", 1, demo())
+        ui.setContent { BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") } }
+        fun tap(text: String) = ui.onNodeWithText(text).performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Предыдущий месяц").performClick()
+        ui.onNodeWithText("На конец месяца").assertExists()
+        ui.onNodeWithContentDescription("Следующий месяц").performClick()
+        tap("Здоровье семьи")
+        ui.onNodeWithText("До конца месяца").assertExists()
+        capture("health")
+        val input = ui.onNode(hasSetTextAction())
+        input.performTextInput("290000")
+        ui.onNodeWithText("Максимальная нехватка", substring = true).assertExists()
+        capture("reserve")
+        input.performTextClearance()
+        tap("Анализ расходов")
+        ui.onNodeWithText("Расходы с учётом возвратов").assertExists()
+        capture("spending")
+        tap("Транспорт")
+        ui.onNodeWithText("Бензин", substring = true).assertExists()
+        tap("Спонтанные")
+        ui.onNodeWithText("Отмеченные покупки").assertExists()
+        capture("impulse")
+        tap("Иван")
+        ui.onNodeWithText("Крупнейшая покупка").assertExists()
+        tap("Лимиты")
+        ui.onNodeWithText("Семейные лимиты").assertExists()
+        capture("limits")
+        tap("Настроить лимиты")
+        ui.onNodeWithText("Лимиты на месяц").assertExists()
+    }
+
+    @Test fun interactiveTrendsAndProfileSelection() {
+        val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
+        val doc = Document("demo", 1, demo())
+        ui.setContent { BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") } }
+        ui.onNodeWithText("Аналитика").performClick()
+        ui.onNodeWithText("12 мес.").performScrollTo().performClick()
+        ui.onNodeWithTag("trend-1").performScrollTo().performClick().assertIsSelected()
+        val previous = java.time.YearMonth.now().minusMonths(1)
+        val format = java.time.format.DateTimeFormatter.ofPattern("LLLL yyyy", java.util.Locale.forLanguageTag("ru-RU"))
+        ui.onNodeWithText("За " + previous.format(format)).assertExists()
+        capture("trend")
+        ui.onNodeWithText("3 мес.").performScrollTo().performClick()
+        ui.onNodeWithTag("trend-3").assertDoesNotExist()
+        ui.onAllNodesWithText("Долги")[0].performScrollTo().performClick()
+        ui.onNodeWithText("Остаток долгов").assertExists()
+        capture("debtHistory")
+        ui.onNodeWithText("Иван").performScrollTo().performClick()
+        ui.onNodeWithText("Остаток долгов").assertDoesNotExist()
+        ui.onNodeWithText("Вместе").performScrollTo().performClick()
+        ui.onNodeWithText("Баланс").performScrollTo().performClick()
+        ui.onNodeWithText("Изменение баланса").assertExists()
+        capture("balanceTrend")
+        ui.onNodeWithText("Прогноз по дням").performScrollTo().performClick()
+        ui.onNodeWithText("Остаток к концу дня").assertExists()
+    }
+
+    @Test fun emptyHealthAtLargeFont() {
+        val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
+        val doc = Document("personal", 1, Book())
+        ui.setContent {
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+                androidx.compose.ui.unit.Density(1f, 1.4f)) {
+                BalanceTheme("Тёмная") { Workspace(doc, vm, "Тёмная") }
+            }
+        }
+        ui.onNodeWithText("Здоровье семьи").performScrollTo().performClick()
+        ui.onNodeWithText("Добавить счёт").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Анализ расходов").performScrollTo().performClick()
+        ui.onNodeWithText("Для сравнения нужны", substring = true).assertExists()
+    }
+
     @Test fun demoTabsAndBackStack() {
         val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
         val doc = Document("demo", 1, demo())

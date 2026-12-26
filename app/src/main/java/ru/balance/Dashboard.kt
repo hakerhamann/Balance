@@ -1,0 +1,121 @@
+package ru.balance
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import ru.balance.domain.*
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+internal fun LocalDate.shortRu(): String = format(DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("ru-RU")))
+
+@Composable
+private fun CompactPanel(content: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .24f))) {
+        Column(Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp), content = content)
+    }
+}
+
+@Composable
+internal fun Book.Dashboard(go: (String) -> Unit) {
+    val today = LocalDate.now()
+    val month = monthPicker()
+    val snapshot = remember(this, month) { overview(month) }
+    val current = month == YearMonth.from(today)
+    val status = remember(this, today) { try { health(today) } catch (_: ArithmeticException) { null } }
+    val upcoming = remember(this, today) {
+        calendar(today, today.plusDays(90)).filter { it.kind != Kind.INCOME }.take(3)
+    }
+    CompactPanel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (current) "Общий баланс" else "На конец месяца", Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium)
+            val delta = snapshot.change
+            val ink = if (delta >= 0) positive else negative
+            Text((if (delta > 0) "↗ +" else if (delta < 0) "↘ " else "") + money(delta),
+                Modifier.background(ink.copy(alpha = .09f), MaterialTheme.shapes.small)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                fontWeight = FontWeight.Bold, color = ink)
+        }
+        Text(money(snapshot.balance), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        balanceLine(this@Dashboard, month)
+    }
+    CompactPanel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            listOf("Доходы" to snapshot.income, "Расходы" to snapshot.expenses).forEachIndexed { index, pair ->
+                if (index == 1) VerticalDivider(Modifier.height(36.dp).padding(horizontal = 8.dp))
+                val ink = if (index == 0) positive else negative
+                Icon(if (index == 0) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
+                    null, Modifier.background(ink.copy(alpha=.1f), CircleShape).padding(5.dp).size(20.dp), tint = ink)
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Caption(pair.first)
+                    Title(money(pair.second))
+                }
+            }
+        }
+    }
+    if (!current) Caption("Долги, платежи и рекомендации ниже актуальны на сегодня.")
+    CompactPanel {
+        Row(Modifier.fillMaxWidth().clickable { go("debts") }, verticalAlignment = Alignment.CenterVertically) {
+            Text("Остаток долгов", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Title(money(snapshot.debt))
+            Icon(Icons.Rounded.ChevronRight, null, tint = primary)
+        }
+        if (snapshot.principal > 0) {
+            progress(snapshot.repaid, snapshot.principal, positive)
+            Caption("Погашено по кредитам и займам · " + percent(snapshot.repaid, snapshot.principal))
+        } else Caption(if (snapshot.debt == 0L) "Нет задолженности" else "Долг по кредитным картам")
+    }
+    CompactPanel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Ближайшие платежи", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text("Смотреть все", Modifier.clickable { go("calendar") }.padding(vertical = 6.dp),
+                style = MaterialTheme.typography.labelLarge, color = primary)
+        }
+        if (upcoming.isEmpty()) Caption("В ближайшие 90 дней платежей нет")
+        upcoming.forEach { event ->
+            Row(Modifier.fillMaxWidth().clickable {
+                go(if (event.debtId.isEmpty()) "calendar:" + event.date else "debt:" + event.debtId)
+            }.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.CalendarToday, null, Modifier.size(16.dp))
+                Text(event.date.shortRu(), style = MaterialTheme.typography.bodyMedium)
+                Text(event.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(money(event.amount), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+    CompactPanel {
+        Row(Modifier.fillMaxWidth().clickable { go("health") }.heightIn(min = 44.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val ink = if ((status?.deficit ?: 0) > 0) negative else primary
+            Icon(Icons.Rounded.MonitorHeart, null, tint = ink)
+            Column(Modifier.weight(1f)) {
+                Title("Здоровье семьи")
+                Caption(when {
+                    status == null -> "Проверьте суммы в книге"
+                    status.daily == null -> "Добавьте данные для расчёта"
+                    status.deficit > 0 -> "Возможна нехватка средств"
+                    else -> "Ориентир на день"
+                })
+            }
+            status?.daily?.let { Text(money(it), fontWeight = FontWeight.Bold, color = ink) }
+            Icon(Icons.Rounded.ChevronRight, null, tint = ink)
+        }
+    }
+    Action("＋  Добавить операцию") { go("entry") }
+}
