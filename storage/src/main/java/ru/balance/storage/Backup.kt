@@ -28,12 +28,34 @@ object Backup {
     private const val PORTFOLIO = 0x42414C35 // BAL5
     private const val CONTRACTS = 0x42414C36 // BAL6
     private const val BILLING = 0x42414C37 // BAL7
-    private const val MAGIC = 0x42414C38 // BAL8
+    private const val PERIODS = 0x42414C38 // BAL8
+    private const val MAGIC = 0x42414C39 // BAL9
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
     private const val HEADER = 4 + 1 + SALT + NONCE + 4
     private const val MAX_BYTES = 4 * 1024 * 1024
+    private const val MAX_JSON = 32 * 1024 * 1024
+    private fun compress(bytes: ByteArray): ByteArray {
+        require(bytes.size <= MAX_JSON) { "Книга превышает 32 МиБ" }
+        val buffer = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(buffer).use { it.write(bytes) }
+        return buffer.toByteArray()
+    }
+
+    private fun expand(bytes: ByteArray): ByteArray {
+        val buffer = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPInputStream(bytes.inputStream()).use { input ->
+            val chunk = ByteArray(16384)
+            while (true) {
+                val n = input.read(chunk)
+                if (n < 0) break
+                require(buffer.size() <= MAX_JSON - n)
+                buffer.write(chunk, 0, n)
+            }
+        }
+        return buffer.toByteArray()
+    }
     private val format = Json { encodeDefaults = true }
     private val random = SecureRandom()
 
@@ -63,7 +85,7 @@ object Backup {
     fun encrypt(space: String, book: Book, password: CharArray, output: OutputStream) {
         val scope = spaceId(space)
         validate(book)
-        val bytes = format.encodeToString(book).encodeToByteArray(throwOnInvalidSequence = true)
+        val bytes = compress(format.encodeToString(book).encodeToByteArray(throwOnInvalidSequence = true))
         try {
             require(bytes.size <= MAX_BYTES)
             val salt = ByteArray(SALT).also(random::nextBytes)
@@ -97,7 +119,7 @@ object Backup {
         engine.updateAAD(header)
         val bytes = engine.doFinal(encrypted)
         return try {
-            val text = bytes.decodeToString(throwOnInvalidSequence = true)
+            val text = (if (version == MAGIC) expand(bytes) else bytes).decodeToString(throwOnInvalidSequence = true)
             val book = format.decodeFromString<Book>(text)
             val canonical = format.encodeToString(book)
             // Сравниваем со строгой схемой исходной версии, включая порядок и обязательные поля.
@@ -112,8 +134,10 @@ object Backup {
             val contracts = if (version >= CONTRACTS) portfolio else
                 portfolio.dropLast(1) + ""","contracts":{},"feeLinks":{}}"""
             val billing = if (version >= BILLING) contracts else contracts.dropLast(1) + ""","billingRules":{}}"""
-            val expected = if (version == MAGIC) billing else billing.dropLast(1) +
+            val periods = if (version >= PERIODS) billing else billing.dropLast(1) +
                 ""","accountStarts":{},"accruals":{},"cycles":{},"revisions":[],"priorTerms":[]}"""
+            val expected = if (version == MAGIC) periods else periods.dropLast(1) +
+                ""","customOrder":[],"tariffs":{},"graceExcluded":[]}"""
             require(text.endsWith("}") && canonical == expected)
             validate(book)
             book

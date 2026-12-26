@@ -56,6 +56,7 @@ abstract class Journal {
 @Database(entities = [Snapshot::class, Pending::class], version = 1)
 abstract class LocalDb : RoomDatabase() {
     abstract fun journal(): Journal
+    internal abstract fun pages(): Pages
 }
 
 private val Context.settings by preferencesDataStore("settings")
@@ -103,16 +104,16 @@ class Local internal constructor(private val context: Context, internal val vaul
 
     override suspend fun open(space: String): Document = withContext(Dispatchers.IO) {
         require(space in listOf("demo", "personal"))
-        val row = db.journal().read(space)
+        val row = db.unpack(space, vault)
         if (row == null) save(Document(space, 0, Book()), if (space == "demo") demo() else Book())
-        else Document(space, row.revision, json.decodeFromString<Book>(
-            vault.unseal(row.payload, "$space:${row.revision}").decodeToString()))
+        else Document(space, row.first, json.decodeFromString<Book>(row.second.decodeToString()))
     }
 
     override suspend fun save(previous: Document, next: Book): Document = withContext(Dispatchers.IO) {
         val updated = previous.copy(revision = previous.revision + 1, book = next)
-        val data = vault.seal(json.encodeToString(next).toByteArray(), "${updated.space}:${updated.revision}")
-        db.journal().commit(Snapshot(updated.space, updated.revision, data), null)
+        require(previous.space in listOf("personal", "demo"))
+        val data = vault.pack(updated.space, updated.revision, json.encodeToString(next.checked()).toByteArray())
+        db.replacePages(data, previous.revision)
         updated
     }
     private fun recoverySpace(space: String): String {
@@ -122,20 +123,20 @@ class Local internal constructor(private val context: Context, internal val vaul
 
     suspend fun previousBook(space: String): Book? = withContext(Dispatchers.IO) {
         val key = recoverySpace(space)
-        db.journal().read(key)?.let { row ->
-            json.decodeFromString<Book>(vault.unseal(row.payload, "$key:${row.revision}").decodeToString())
+        db.unpack(key, vault)?.let { row ->
+            json.decodeFromString<Book>(row.second.decodeToString())
         }
     }
 
     /** Сохраняем одну точку возврата. Повторный откат меняет книги местами. */
     suspend fun restore(previous: Document, replacement: Book): Document = withContext(Dispatchers.IO) {
         val key = recoverySpace(previous.space)
-        val before = vault.seal(json.encodeToString(previous.book).toByteArray(), "$key:${previous.revision}")
+        val before = vault.pack(key, previous.revision, json.encodeToString(previous.book).toByteArray())
         val result = previous.copy(revision = previous.revision + 1, book = replacement.checked())
-        val after = vault.seal(json.encodeToString(result.book).toByteArray(), "${result.space}:${result.revision}")
+        val after = vault.pack(result.space, result.revision, json.encodeToString(result.book).toByteArray())
         db.withTransaction {
-            db.journal().commit(Snapshot(result.space, result.revision, after), null)
-            db.journal().write(Snapshot(key, previous.revision, before))
+            db.replacePages(after, previous.revision)
+            db.replacePages(before)
         }
         result
     }

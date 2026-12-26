@@ -25,10 +25,11 @@ class BackupTest {
 
     @Test fun acceptsOriginalVersionWithoutPlanningFields() {
         val json = """{"accounts":[],"debts":[],"entries":[],"goals":[],"limits":{},"incomePlan":2500,"members":["Я"],"categories":["Дом"]}"""
-        for (version in listOf("BAL1", "BAL2", "BAL3", "BAL4", "BAL5", "BAL6", "BAL7")) {
+        for (version in listOf("BAL1", "BAL2", "BAL3", "BAL4", "BAL5", "BAL6", "BAL7", "BAL8")) {
             val payload = when (version) {
                 "BAL1" -> json
                 "BAL2" -> json.dropLast(1) + ""","plans":[]}"""
+                "BAL8" -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{},"moves":[],"statements":[],"rates":[],"goalAccounts":{},"contracts":{},"feeLinks":{},"billingRules":{},"accountStarts":{},"accruals":{},"cycles":{},"revisions":[],"priorTerms":[]}"""
                 "BAL7" -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{},"moves":[],"statements":[],"rates":[],"goalAccounts":{},"contracts":{},"feeLinks":{},"billingRules":{}}"""
                 "BAL6" -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{},"moves":[],"statements":[],"rates":[],"goalAccounts":{},"contracts":{},"feeLinks":{}}"""
                 "BAL5" -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{},"moves":[],"statements":[],"rates":[],"goalAccounts":{}}"""
@@ -72,7 +73,7 @@ class BackupTest {
                 accountStarts = mapOf(sample.accounts.first().id to "2020-01-01"))
             .withdraw(Entry(Kind.WITHDRAWAL, 800, old.accounts.first().id, day.toString(), debtId = card.id), 40, true)
         val updated = encode(portfolio)
-        assertEquals("BAL8", String(updated, 0, 4))
+        assertEquals("BAL9", String(updated, 0, 4))
         assertEquals(portfolio, restore(updated))
     }
 
