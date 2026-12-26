@@ -25,21 +25,35 @@ class BackupTest {
 
     @Test fun acceptsOriginalVersionWithoutPlanningFields() {
         val json = """{"accounts":[],"debts":[],"entries":[],"goals":[],"limits":{},"incomePlan":2500,"members":["Я"],"categories":["Дом"]}"""
+        for (version in listOf("BAL1", "BAL2")) {
+            val payload = if (version == "BAL1") json else json.dropLast(1) + ""","plans":[]}"""
+            assertEquals(Book(incomePlan = 2500, categories = listOf("Дом")), legacy(version, payload))
+        }
+    }
+
+    private fun legacy(version: String, json: String): Book {
         val plain = json.toByteArray()
         val random = java.security.SecureRandom()
         val salt = ByteArray(16).also(random::nextBytes)
         val nonce = ByteArray(12).also(random::nextBytes)
-        val header = ByteBuffer.allocate(37).put("BAL1".toByteArray()).put(1.toByte())
+        val header = ByteBuffer.allocate(37).put(version.toByteArray()).put(1.toByte())
             .put(salt).put(nonce).putInt(plain.size).array()
         val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
             .generateSecret(PBEKeySpec(password, salt, 600_000, 256)).encoded
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
         cipher.updateAAD(header)
-        val old = restore(header + cipher.doFinal(plain))
-        assertEquals(Book(incomePlan = 2500, categories = listOf("Дом")), old)
+        return restore(header + cipher.doFinal(plain))
+    }
+
+    @Test fun monthlyDataSurvivesTransfer() {
+        val day = java.time.LocalDate.of(2026, 2, 4)
+        val sample = demo(day)
+        val old = sample.copy(debtStarts = mapOf(sample.debts.first().id to "2025-01-01"))
+            .withBudget(java.time.YearMonth.from(day), BudgetSettings(777, mapOf("Дом" to 55)))
+            .changeOccurrence(sample.plans.first().id, day, null)
         val updated = encode(old)
-        assertEquals("BAL2", String(updated, 0, 4))
+        assertEquals("BAL3", String(updated, 0, 4))
         assertEquals(old, restore(updated))
     }
 

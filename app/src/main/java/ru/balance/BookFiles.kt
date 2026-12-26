@@ -14,9 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.Alignment
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.*
 import ru.balance.domain.Book
@@ -90,7 +89,7 @@ internal fun ExportOptions(doc: Document) {
 }
 
 @Composable
-internal fun TransferDialog(files: BookFiles, doc: Document?, vm: BalanceModel) {
+internal fun TransferScreen(files: BookFiles, doc: Document?, vm: BalanceModel) {
     val action = files.mode ?: return
     if (doc == null || doc.shared || doc != files.source) {
         LaunchedEffect(Unit) { files.clear() }
@@ -111,11 +110,9 @@ internal fun TransferDialog(files: BookFiles, doc: Document?, vm: BalanceModel) 
         exporting -> "Зашифровать"
         else -> "Открыть копию"
     }
-    // Явная ширина исключает повторные измерения полей пароля по содержимому.
-    Dialog(
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn, usePlatformDefaultWidth = false),
-        onDismissRequest = files::clear
-    ) {
+    // MainActivity защищает всё окно на время переноса, включая демонстрационную книгу.
+    BackHandler { files.clear() }
+    Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.Center) {
         Surface(Modifier.padding(20.dp).widthIn(max = 480.dp).fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),

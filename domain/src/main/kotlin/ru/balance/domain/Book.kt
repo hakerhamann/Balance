@@ -115,7 +115,10 @@ data class Book(
     val incomePlan: Long = 0,
     val members: List<String> = listOf("Я"),
     val categories: List<String> = listOf("Продукты", "Транспорт", "Дом", "Здоровье", "Отдых", "Прочее"),
-    val plans: List<Planned> = emptyList()
+    val plans: List<Planned> = emptyList(),
+    val budgets: Map<String, BudgetSettings> = emptyMap(),
+    val exceptions: List<Occurrence> = emptyList(),
+    val debtStarts: Map<String, String> = emptyMap()
 ) {
     init {
         require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }
@@ -180,6 +183,7 @@ data class Book(
 
     fun checked(): Book {
         validatePlans()
+        validatePeriods()
         for (debt in debts) {
             val value = outstanding(debt)
             if (debt.card) {

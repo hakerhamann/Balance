@@ -66,12 +66,15 @@ fun Book.withPlan(item: Planned): Book {
     require(accounts.any { it.id == item.accountId && !it.archived }) { "Выберите действующий счёт" }
     val next = if (plans.any { it.id == item.id }) plans.map { if (it.id == item.id) item else it }
         else plans + item
+    val retained = exceptions.filter { it.planId != item.id ||
+        (item.frequency != Frequency.ONCE && item.occurs(LocalDate.parse(it.date))) }
+    require(retained.size == exceptions.size) { "Сначала сбросьте исключения вне нового расписания" }
     return copy(plans = next).checked()
 }
 
-fun Book.removePlan(id: String): Book = copy(plans = plans.filterNot { it.id == id })
+fun Book.removePlan(id: String): Book = copy(plans = plans.filterNot { it.id == id }, exceptions = exceptions.filterNot { it.planId == id })
 
-private fun Planned.occurs(date: LocalDate): Boolean {
+internal fun Planned.occurs(date: LocalDate): Boolean {
     val first = LocalDate.parse(start)
     if (date < first) return false
     return when (frequency) {
@@ -82,9 +85,10 @@ private fun Planned.occurs(date: LocalDate): Boolean {
     }
 }
 
-private fun Planned.event(date: LocalDate, history: List<Entry>): PlannedEvent? {
+private fun Planned.event(date: LocalDate, history: List<Entry>, change: Occurrence?): PlannedEvent? {
     if (!occurs(date) || history.any { !it.cancelled }) return null
-    return PlannedEvent(date, title, kind, amount, id, attempt = history.size, source = this)
+    val actual = if (change == null) amount else change.amount ?: return null
+    return PlannedEvent(date, title, kind, actual, id, attempt = history.size, source = this)
 }
 
 /** Повтор той же команды, даже после отмены, никогда не создаёт вторую запись. */
@@ -94,8 +98,8 @@ fun Book.confirmPlan(event: PlannedEvent, today: LocalDate = LocalDate.now()): B
     if (entries.any { it.id == key }) return this
     val plan = requireNotNull(plans.singleOrNull { it.id == event.planId }) { "План удалён" }
     val history = entries.filter { it.plannedId == plan.id && it.date == event.date.toString() }
-    require(plan.event(event.date, history) == event) { "План изменился. Откройте календарь заново" }
-    return post(Entry(plan.kind, plan.amount, plan.accountId, event.date.toString(),
+    require(plan.event(event.date, history, exceptions.find { it.planId == plan.id && it.date == event.date.toString() }) == event) { "План изменился. Откройте календарь заново" }
+    return post(Entry(plan.kind, event.amount, plan.accountId, event.date.toString(),
         plan.category, plan.member.ifEmpty { members.first() }, comment = plan.title, id = key))
 }
 
@@ -105,7 +109,7 @@ fun Book.confirmPlan(id: String, date: LocalDate, today: LocalDate = LocalDate.n
     val history = entries.filter { it.plannedId == id && it.date == date.toString() }
     // Для повторного проведения после отмены нужна новая команда из обновлённого календаря.
     if (history.isNotEmpty()) return this
-    return confirmPlan(requireNotNull(plan.event(date, history)), today)
+    return confirmPlan(requireNotNull(plan.event(date, history, exceptions.find { it.planId == id && it.date == date.toString() })), today)
 }
 
 /** Диапазон замкнутый. По картам в общий бюджет входит обязательный минимум без доплаты за льготу. */
@@ -114,11 +118,13 @@ fun Book.calendar(from: LocalDate, through: LocalDate): List<PlannedEvent> {
     require(span in 0L..365L) { "Укажите интервал до 366 дней" }
     val events = mutableListOf<PlannedEvent>()
     val history = entries.filter { it.plannedId != null }.groupBy { it.plannedId to it.date }
+    val changes = exceptions.associateBy { it.planId to it.date }
     val enabled = accounts.filterNot { it.archived }.map { it.id }.toSet()
     plans.filter { it.accountId in enabled }.forEach { plan ->
         for (day in 0L..span) {
             val date = from.plusDays(day)
-            plan.event(date, history[plan.id to date.toString()].orEmpty())?.let(events::add)
+            val key = plan.id to date.toString()
+            plan.event(date, history[key].orEmpty(), changes[key])?.let(events::add)
         }
     }
     val paid = active.filter { it.kind == Kind.PAYMENT }.groupBy { it.debtId }

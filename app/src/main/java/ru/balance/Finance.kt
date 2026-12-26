@@ -113,7 +113,7 @@ internal fun progress(amount: Long, limit: Long, color: Color = primary) {
 }
 
 @Composable
-internal fun monthPicker(): YearMonth {
+internal fun monthPicker(future: Int = 0): YearMonth {
     var delta by rememberSaveable { mutableIntStateOf(0) }
     val month = YearMonth.now().plusMonths(delta.toLong())
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, CircleShape), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -121,7 +121,7 @@ internal fun monthPicker(): YearMonth {
         Text(month.format(DateTimeFormatter.ofPattern("LLLL yyyy", ru)).replaceFirstChar { it.uppercase() },
             Modifier.clickable(enabled = delta != 0, onClickLabel = "Вернуться к текущему месяцу") { delta = 0 },
             fontWeight = FontWeight.SemiBold)
-        IconButton({ delta++ }, enabled = delta < 0) { Icon(Icons.Rounded.ChevronRight, "Следующий месяц") }
+        IconButton({ delta++ }, enabled = delta < future) { Icon(Icons.Rounded.ChevronRight, "Следующий месяц") }
     }
     return month
 }
@@ -239,7 +239,11 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
             }
         }
         "budget" -> {
-            val summary = remember(book, now) { budget(LocalDate.now()) }
+            val month = monthPicker(future = 120)
+            val chosen = settings(month)
+            val custom = month.toString() in budgets
+            val summary = remember(book, month) { budget(month.atDay(1)) }
+            Caption(if (custom) "Отдельный бюджет на этот месяц" else "Действуют общие настройки бюджета")
             Panel {
                 Highlight(if (summary.free < 0) "Дефицит на месяц" else "Свободно на месяц",
                     summary.free.rub(), if (summary.free < 0) negative else positive)
@@ -252,8 +256,8 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
                 metric("Внесено по долгам", summary.paid.rub())
                 metric("Платежи по долгам", summary.outstanding.rub())
                 metric("Плановые расходы", summary.reserved.rub())
-                Caption("Из плана доходов вычтены фактические и ожидаемые расходы и платежи за текущий месяц.")
-                Link("Календарь платежей") { go("calendar") }
+                Caption("Из плана доходов вычтены фактические и ожидаемые расходы и платежи за выбранный месяц.")
+                Link("Календарь платежей") { go("calendar:" + month) }
             }
             Title("Лимиты на месяц")
             if (summary.allowances.isEmpty()) Caption("Выберите категорию и задайте первый лимит ниже.")
@@ -269,14 +273,41 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
                     }
                 }
             }
-            Title("Настроить бюджет")
-            Caption("Укажите общий доход на месяц. При нуле используем полученные и запланированные поступления.")
-            val plan = field("Доход по плану, ₽",incomePlan.input(),true).amount()
-            val options = categories+"Спонтанные"
-            val category = options[chips(options)]
-            val limit = key(category) { field("Лимит, ₽ · 0 снимает лимит",limits[category]?.input() ?: "0",true).amount() }
-            submit("Сохранить",plan!=null && plan>=0 && limit!=null && limit>=0) {
-                finish(copy(incomePlan=plan!!,limits=if(limit==0L) limits-category else limits+(category to limit!!)))
+            key(month.toString(), chosen, custom) {
+                Title("Настроить бюджет")
+                Caption("Изменения действуют только в выбранном месяце. Нулевой план доходов включает автоматический расчёт по поступлениям.")
+                val plan = field("Доход по плану, ₽", chosen.income.input(), true).amount()
+                val options = categories + "Спонтанные"
+                val category = options[chips(options)]
+                val limit = key(category) {
+                    field("Лимит, ₽ · 0 снимает лимит", chosen.limits[category]?.input() ?: "0", true).amount()
+                }
+                submit("Сохранить на месяц", plan != null && plan >= 0 && limit != null && limit >= 0) {
+                    val caps = if (limit == 0L) chosen.limits - category else chosen.limits + (category to limit!!)
+                    save(withBudget(month, BudgetSettings(plan!!, caps)))
+                }
+                if (custom) {
+                    var choice by rememberSaveable { mutableStateOf("") }
+                    when (choice) {
+                        "reset" -> {
+                            Caption("Сбросить доход и все лимиты выбранного месяца?")
+                            Link("Сбросить настройки месяца") { save(withBudget(month, null)) }
+                        }
+                        "default" -> {
+                            Caption("Сохранённые доход и лимиты этого месяца станут общими для всех месяцев без отдельного бюджета, включая прошедшие.")
+                            Link("Применить как общие") {
+                                save(copy(incomePlan = chosen.income, limits = chosen.limits).checked())
+                                choice = ""
+                            }
+                        }
+                        else -> {
+                            Link("Вернуть общие настройки") { choice = "reset" }
+                            if (chosen != BudgetSettings(incomePlan, limits))
+                                Link("Сделать сохранённый план общим") { choice = "default" }
+                        }
+                    }
+                    if (choice.isNotEmpty()) Link("Отмена") { choice = "" }
+                }
             }
         }
         "entry","pay","early" -> operation(debt,finish,go,slot)
@@ -299,7 +330,9 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
             Panel {
                 Title("Сводка за месяц")
                 Link("Календарь платежей") { go("calendar") }
-                limits.forEach { (name,limit) ->
+                val configured = settings(now)
+                val incomePlan = configured.income
+                configured.limits.forEach { (name,limit) ->
                     val used = if(name=="Спонтанные") current.impulse() else current.filter { it.category==name }
                     if(used.expenses()>limit) Link("Превышен лимит · $name") { go("budget") }
                 }
@@ -508,8 +541,8 @@ private fun Book.report(page:String, save:(Book)->Unit, go:(String)->Unit) {
         if(tab==2) {
             metric("Долговая нагрузка по платежам",percent(value(m),list.income()))
             if(who==0) {
-                val before = copy(entries=active.filter { it.date<m.atDay(1).toString() }).totalDebt
-                val after = copy(entries=active.filter { it.date<=m.atEndOfMonth().toString() }).totalDebt
+                val before = closingDebt(m.minusMonths(1), YearMonth.now()) ?: 0L
+                val after = closingDebt(m, YearMonth.now()) ?: 0L
                 metric("Долги на начало периода",before.rub())
                 metric("К концу периода",after.rub())
                 metric("Изменение",(after-before).rub(),if(after>before) negative else positive)
@@ -581,6 +614,12 @@ private fun Book.debtForm(old:Debt?, finish:(Book)->Unit) {
     val cashRate = if(card) field("Снятие наличных, % (если известно)",old?.cashRate?.toLong()?.input().orEmpty(),true) else ""
     val payment = field(if(card) "Минимальный платёж, ₽" else "Ежемесячный платёж, ₽",old?.payment?.input().orEmpty(),true).amount()
     val due = field("Ближайший платёж",old?.due ?: LocalDate.now().plusMonths(1).toString())
+    val opened = field("Дата открытия (ГГГГ-ММ-ДД)", debtStarts[old?.id].orEmpty())
+    val firstRecord = old?.let { debt -> entries.filter { it.debtId == debt.id }.minOfOrNull { it.date } }
+    val validDate = opened.isEmpty() || (opened.length == 10 && opened.date()?.year in 1..9999 &&
+        opened <= due && opened <= LocalDate.now().toString() && (firstRecord == null || opened <= firstRecord))
+    if (validDate) Caption("Необязательно. До открытия долг не учитывается на графике.")
+    else Text("Проверьте дату. Она не может быть позже сегодня, первого платежа или операции.", color = negative)
     val grace = if(card) field("Льготный период до (ГГГГ-ММ-ДД)",old?.grace.orEmpty()) else ""
     val graceSince = if (card) field("Дата выписки (необязательно)", old?.graceSince.orEmpty()) else ""
     if (card) Caption("Укажите дату выписки, чтобы учесть последующие погашения. Без даты вводите оставшуюся сумму вручную.")
@@ -589,7 +628,7 @@ private fun Book.debtForm(old:Debt?, finish:(Book)->Unit) {
         old?.graceAmount?.input() ?: "0", true
     ).amount() else 0L
     val current = old?.let { remaining(it) } ?: opening
-    val valid = name.isNotEmpty() && initial!=null && initial>0 && opening!=null && opening>=0 &&
+    val valid = validDate && name.isNotEmpty() && initial!=null && initial>0 && opening!=null && opening>=0 &&
         current!=null && current in 0..initial && (card || opening<=initial) &&
         rate!=null && rate in 0L..100000L && (cashRate.isBlank() || (cashRate.amount() ?: -1L) in 0L..100000L) &&
         payment!=null && payment>0 && due.date()!=null && due.length==10 &&
@@ -600,7 +639,9 @@ private fun Book.debtForm(old:Debt?, finish:(Book)->Unit) {
     submit("Сохранить",valid) {
         val item=Debt(name,initial!!,opening!!,rate!!.toInt(),payment!!,due,type,bank,owner,
             if(card) initial else 0L,grace,graceAmount!!,cashRate=cashRate.amount()?.toInt(),graceSince=graceSince)
-        finish(copy(debts=debts.filterNot { it.id==old?.id } + if(old==null) item else item.copy(id=old.id)))
+        val updated = if (old == null) item else item.copy(id = old.id)
+        val dates = if (opened.isEmpty()) debtStarts - updated.id else debtStarts + (updated.id to opened)
+        finish(copy(debts = debts.filterNot { it.id == updated.id } + updated, debtStarts = dates).checked())
     }
 }
 
@@ -632,6 +673,7 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
                 Icon(Icons.Rounded.Edit, "Изменить параметры и дату", tint = primary)
             }
         }
+        debtStarts[d.id]?.let { Caption("Дата открытия · " + it.pretty()) }
         total("Текущая задолженность", balance)
         if (d.card) {
             progress(balance, d.limit, color)

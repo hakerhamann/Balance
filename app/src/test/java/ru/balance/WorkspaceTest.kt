@@ -126,6 +126,88 @@ class WorkspaceTest {
         waitForSettings { !gate.enabled }
     }
 
+    @Test fun debtDateChangesHistoryWithoutChangingBalance() {
+        val sample = demo()
+        val loan = sample.debts.first()
+        val state = androidx.compose.runtime.mutableStateOf(sample)
+        val route = androidx.compose.runtime.mutableStateOf("editDebt:" + loan.id)
+        ui.setContent {
+            BalanceTheme("Светлая") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Finance(route.value, state.value, { state.value = it }, {}, { route.value = "debt:" + loan.id })
+                }
+            }
+        }
+        val day = java.time.LocalDate.now().withDayOfMonth(1).toString()
+        ui.onNodeWithText("Дата открытия (ГГГГ-ММ-ДД)").performScrollTo().performTextReplacement(day)
+        capture("opening")
+        ui.onNodeWithText("Сохранить").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertEquals(day, state.value.debtStarts[loan.id])
+            assertEquals(sample.totalDebt, state.value.totalDebt)
+        }
+        ui.onNodeWithText("Дата открытия · ", substring = true).performScrollTo()
+        capture("datedLoan")
+        ui.runOnIdle { route.value = "analytics" }
+        ui.onNodeWithText("Долги").performScrollTo().performClick()
+        ui.onNodeWithText("Долги на начало периода").assertExists()
+        ui.onNodeWithText("Остаток долгов").performScrollTo()
+        capture("datedHistory")
+    }
+
+    @Test fun monthlyBudgetIsScopedAndResettable() {
+        val state = androidx.compose.runtime.mutableStateOf(demo())
+        ui.setContent {
+            BalanceTheme("Светлая") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Finance("budget", state.value, { state.value = it }, {}, {})
+                }
+            }
+        }
+        fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Следующий месяц").performClick()
+        ui.onAllNodes(hasSetTextAction())[0].performScrollTo().performTextReplacement("210000")
+        ui.onAllNodes(hasSetTextAction())[1].performScrollTo().performTextReplacement("32000")
+        tap("Сохранить на месяц")
+        ui.onNodeWithText("Отдельный бюджет на этот месяц").assertExists()
+        ui.onNodeWithContentDescription("Предыдущий месяц").performScrollTo()
+        capture("monthly")
+        ui.onNodeWithContentDescription("Предыдущий месяц").performScrollTo().performClick()
+        ui.onNodeWithText("Действуют общие настройки бюджета").assertExists()
+        ui.onNodeWithContentDescription("Следующий месяц").performScrollTo().performClick()
+        ui.onNodeWithText("Вернуть общие настройки").performScrollTo()
+        capture("budgetForm")
+        tap("Вернуть общие настройки")
+        tap("Сбросить настройки месяца")
+        ui.runOnIdle { assertTrue(state.value.budgets.isEmpty()) }
+    }
+
+    @Test fun calendarChangesOnlySelectedDate() {
+        val sample = demo()
+        val state = androidx.compose.runtime.mutableStateOf(sample.copy(plans = sample.plans.take(1)))
+        ui.setContent {
+            BalanceTheme("Светлая") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    state.value.Planning("calendar", { state.value = it }, {}, {})
+                }
+            }
+        }
+        fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+        tap("Связь")
+        ui.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("920")
+        ui.onNodeWithText("Изменить всю серию").performScrollTo()
+        capture("occurrence")
+        tap("Изменить сумму")
+        ui.runOnIdle { assertEquals(92000L, state.value.exceptions.single().amount) }
+        tap("Связь")
+        tap("Пропустить эту дату")
+        ui.onNodeWithText("Вернуть в календарь").performScrollTo()
+        capture("skipped")
+        tap("Вернуть в календарь")
+        ui.runOnIdle { assertTrue(state.value.exceptions.isEmpty()) }
+        ui.onNodeWithText("Связь").assertExists()
+    }
+
     @Test fun planningScreensAndMonthlyBudget() {
         val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
         val doc = Document("demo", 1, demo())
@@ -298,9 +380,17 @@ class WorkspaceTest {
         val vm = BalanceModel(RuntimeEnvironment.getApplication(), SavedStateHandle())
         val doc = Document("demo", 1, demo())
         val lock = AppLock(RuntimeEnvironment.getApplication())
+        val files = BookFiles()
         ui.setContent {
-            CompositionLocalProvider(LocalGate provides (lock to {})) {
-                BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") }
+            CompositionLocalProvider(LocalGate provides (lock to {}), LocalPick provides { action, source ->
+                files.source = source
+                files.receive(action, android.net.Uri.parse("content://test/book"))
+            }) {
+                BalanceTheme("Светлая") {
+                    val navigation = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                    if (files.mode != null) TransferScreen(files, doc, vm)
+                    else navigation.SaveableStateProvider("workspace") { Workspace(doc, vm, "Светлая") }
+                }
             }
         }
         ui.onNodeWithText("Общий баланс").assertIsDisplayed()
@@ -340,6 +430,15 @@ class WorkspaceTest {
         ui.onNodeWithText("Экспорт и резервная копия").performScrollTo().performClick()
         ui.onNodeWithText("Создать копию").assertIsDisplayed()
         capture("backup")
+        ui.onNodeWithText("Создать копию").performClick()
+        ui.onAllNodesWithText("Зашифровать").filterToOne(hasClickAction()).assertIsNotEnabled()
+        ui.onNodeWithText("Отмена").performScrollTo().performClick()
+        ui.onNodeWithText("Восстановить из файла").performScrollTo().performClick()
+        ui.runOnIdle { files.preview = Book() }
+        ui.onNodeWithText("Заменить книгу").assertExists()
+        ui.onNodeWithText("Отмена").performScrollTo().performClick()
+        ui.onNodeWithText("Создать копию").assertExists()
+        ui.runOnIdle { assertNull(files.preview) }
         ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         ui.onNodeWithText("Безопасность").performScrollTo().performClick()
         ui.onNodeWithText("Включить блокировку").assertIsDisplayed()

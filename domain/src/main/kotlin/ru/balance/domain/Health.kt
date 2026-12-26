@@ -90,6 +90,7 @@ fun Book.health(today: LocalDate = LocalDate.now(), reserve: Long = 0): Health {
     val graceExtra = obligations.map { it.extra }.total()
     val planned = expenses.map { it.amount }.total()
     val budgetFree = if (budget.income > 0) {
+        val incomePlan = settings(month).income
         val base = if (incomePlan == 0L) Math.addExact(budget.received, income.map { it.amount }.total()) else incomePlan
         listOf(budget.cashExpenses, budget.paid, planned, payments, graceExtra).fold(base, Math::subtractExact)
     } else null

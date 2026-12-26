@@ -26,8 +26,8 @@ class TransferDialogTest {
                     files.source = source
                     files.receive(action, android.net.Uri.parse("content://test/book"))
                 }) {
-                    Column { ExportOptions(doc) }
-                    TransferDialog(files, doc, vm)
+                    if (files.mode == null) Column { ExportOptions(doc) }
+                    else TransferScreen(files, doc, vm)
                 }
             }
         }
@@ -44,5 +44,6 @@ class TransferDialogTest {
         ui.onNodeWithText("Заменить книгу").assertExists()
         ui.onNodeWithText("Отмена").performClick()
         ui.runOnIdle { assertNull(files.preview) }
+        ui.onNodeWithText("Создать копию").assertExists()
     }
 }

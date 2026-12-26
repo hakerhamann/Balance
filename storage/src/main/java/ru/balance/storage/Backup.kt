@@ -22,7 +22,8 @@ import ru.balance.domain.income
 object Backup {
     const val MIN_PASSWORD = 12
     private const val LEGACY = 0x42414C31 // BAL1
-    private const val MAGIC = 0x42414C32 // BAL2
+    private const val PREVIOUS = 0x42414C32 // BAL2
+    private const val MAGIC = 0x42414C33 // BAL3
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -80,7 +81,7 @@ object Backup {
         val header = ByteArray(HEADER).also(stream::readFully)
         val buffer = ByteBuffer.wrap(header)
         val version = buffer.int
-        require((version == MAGIC || version == LEGACY) && buffer.get() == scope)
+        require((version == MAGIC || version == PREVIOUS || version == LEGACY) && buffer.get() == scope)
         val salt = ByteArray(SALT).also { buffer.get(it) }
         val nonce = ByteArray(NONCE).also { buffer.get(it) }
         val length = buffer.int
@@ -94,11 +95,13 @@ object Backup {
             val text = bytes.decodeToString(throwOnInvalidSequence = true)
             val book = format.decodeFromString<Book>(text)
             val canonical = format.encodeToString(book)
-            if (version == LEGACY) {
-                // В 0.3 у Book не было последнего поля plans. Сохраняем строгую проверку всех остальных.
-                require(book.plans.isEmpty() && text.endsWith("}"))
-                require(canonical == text.dropLast(1) + ",\"plans\":[]}")
-            } else require(canonical == text)
+            // Сравниваем со строгой схемой исходной версии, включая порядок и обязательные поля.
+            val expected = when (version) {
+                LEGACY -> text.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{}}"""
+                PREVIOUS -> text.dropLast(1) + ""","budgets":{},"exceptions":[],"debtStarts":{}}"""
+                else -> text
+            }
+            require(text.endsWith("}") && canonical == expected)
             validate(book)
             book
         } finally {

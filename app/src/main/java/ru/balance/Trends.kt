@@ -191,6 +191,6 @@ internal fun Trends(
                 Text(money(amount), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
             }
         }
-        if (debtHistory) Caption("Оценка на конец месяца по текущим начальным остаткам и журналу. За текущий месяц показан остаток на сегодня.")
+        if (debtHistory) Caption("Оценка по начальным остаткам и журналу. До даты открытия долг исключён. Без даты он учитывается за весь период. За текущий месяц показан остаток на сегодня.")
     }
 }

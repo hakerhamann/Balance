@@ -76,18 +76,20 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 val family by vm.cloud.document.collectAsStateWithLifecycle()
                 val doc = state.doc ?: family
-                DisposableEffect(doc?.space) {
-                    if (doc?.space == "demo") window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                val transferring = files.mode != null
+                DisposableEffect(doc?.space, transferring) {
+                    if (doc?.space == "demo" && !transferring) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     onDispose { window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
                 }
                 LaunchedEffect(doc?.space) {
                     if (doc?.shared == true) vm.cloud.listen(doc.space)
                 }
-                TransferDialog(files, doc, vm)
                 if (state.notice.isNotEmpty()) AlertDialog(onDismissRequest = vm::dismiss,
                     text = { Text(state.notice) }, confirmButton = { TextButton(vm::dismiss) { Text("Понятно") } })
-                if (doc == null) Welcome(vm, state.busy)
-                else key(doc.space, vm.generation) { Workspace(doc, vm, theme) }
+                val navigation = key(doc?.space, vm.generation) { rememberSaveableStateHolder() }
+                if (transferring) TransferScreen(files, doc, vm)
+                else if (doc == null) Welcome(vm, state.busy)
+                else navigation.SaveableStateProvider("workspace") { Workspace(doc, vm, theme) }
                 if (state.busy) Box(Modifier.fillMaxSize().clickable(enabled = true) {}, Alignment.Center) {
                     CircularProgressIndicator()
                 }

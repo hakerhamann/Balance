@@ -8,7 +8,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import ru.balance.domain.Book
+import ru.balance.domain.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -17,7 +17,12 @@ class RestoreTest {
         val vault = Vault { KeyGenerator.getInstance("AES").generateKey() }
         val local = Local(RuntimeEnvironment.getApplication(), vault)
         try {
-            val initial = local.open("demo")
+            val loaded = local.open("demo")
+            val day = java.time.LocalDate.parse(loaded.book.plans.first().start)
+            val updated = loaded.book.withBudget(java.time.YearMonth.from(day), BudgetSettings(123, emptyMap()))
+                .changeOccurrence(loaded.book.plans.first().id, day, 451)
+            val initial = local.save(loaded, updated)
+            assertEquals(updated, local.open("demo").book)
             val replaced = local.restore(initial, Book())
             assertEquals(replaced, local.open("demo"))
             assertNull(local.previousBook("personal"))

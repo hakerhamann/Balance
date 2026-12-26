@@ -49,7 +49,9 @@ internal fun Book.Planning(
     val today = LocalDate.now()
     when {
         route.substringBefore(':') == "calendar" || route == "forecast" -> {
-            val focus = route.substringAfter(':', "").takeIf { it.isNotEmpty() }?.let { LocalDate.parse(it) }
+            val focus = route.substringAfter(':', "").takeIf { it.isNotEmpty() }?.let {
+                if (it.length == 7) YearMonth.parse(it).atDay(1) else LocalDate.parse(it)
+            }
             val mode = chips(listOf("Календарь", "Прогноз по дням"), if (route == "forecast") 1 else 0)
             if (local) {
                 OutlinedButton({ go("planned") }, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
@@ -58,7 +60,7 @@ internal fun Book.Planning(
                     Text("Плановые операции")
                 }
             }
-            if (mode == 0) calendarMonth(today, go, save, local, focus) else projection(today)
+            if (mode == 0) calendarMonth(today, go, save, local, focus, route.substringAfter(':', "").length == 7) else projection(today)
         }
         !local -> Caption("Планы доступны в личной книге и демоверсии.")
         route == "planned" -> planList(save, go)
@@ -72,10 +74,10 @@ internal fun Book.Planning(
 }
 
 @Composable
-private fun Book.calendarMonth(today: LocalDate, go: (String) -> Unit, save: (Book) -> Unit, local: Boolean, focus: LocalDate?) {
+private fun Book.calendarMonth(today: LocalDate, go: (String) -> Unit, save: (Book) -> Unit, local: Boolean, focus: LocalDate?, wholeMonth: Boolean) {
     var offset by rememberSaveable { mutableIntStateOf(java.time.temporal.ChronoUnit.MONTHS.between(YearMonth.from(today), YearMonth.from(focus ?: today)).toInt()) }
     val month = YearMonth.from(today).plusMonths(offset.toLong())
-    var selected by rememberSaveable { mutableIntStateOf(focus?.dayOfMonth ?: 0) }
+    var selected by rememberSaveable { mutableIntStateOf(if (wholeMonth) 0 else focus?.dayOfMonth ?: 0) }
     val events = remember(this, month) { calendar(month.atDay(1), month.atEndOfMonth()) }
     val posted = remember(this, month) {
         active.filter { it.date.startsWith(month.toString()) &&
@@ -152,6 +154,8 @@ private fun Book.calendarMonth(today: LocalDate, go: (String) -> Unit, save: (Bo
             }
         }
     }
+    val skipped = exceptions.filter { local && it.amount == null && it.date.startsWith(month.toString()) &&
+        (selected == 0 || it.date == month.atDay(selected).toString()) }.sortedBy { it.date }
     val upcoming = events.filter { selected == 0 || it.date.dayOfMonth == selected }
     val history = posted.filter { selected == 0 || LocalDate.parse(it.date).dayOfMonth == selected }
     Panel {
@@ -160,11 +164,18 @@ private fun Book.calendarMonth(today: LocalDate, go: (String) -> Unit, save: (Bo
             Title(month.atDay(selected).format(shortDate))
             Link("Весь месяц") { selected = 0 }
         }
-        if (upcoming.isEmpty() && history.isEmpty()) Caption("На эти даты нет операций по плану и платежей.")
+        if (upcoming.isEmpty() && history.isEmpty() && skipped.isEmpty()) Caption("На эти даты нет операций по плану и платежей.")
         var count by rememberSaveable(month.toString(), selected) { mutableIntStateOf(10) }
         upcoming.take(count).forEach { item ->
             key(item.date, item.planId, item.debtId) {
                 eventRow(item, today, go, save, local)
+            }
+        }
+        skipped.forEach { change ->
+            val template = plans.first { it.id == change.planId }
+            Caption("Пропуск · " + template.title + " · " + LocalDate.parse(change.date).format(shortDate))
+            Link("Вернуть в календарь") {
+                save(changeOccurrence(template.id, LocalDate.parse(change.date), template.amount))
             }
         }
         if (count < upcoming.size) Link("Ещё события") { count += 10 }
@@ -189,12 +200,14 @@ private fun Book.eventRow(
     val income = item.kind == Kind.INCOME
     val debt = item.kind == Kind.PAYMENT
     val accent = if (income) positive else if (debt) primary else negative
+    val plan = plans.find { it.id == item.planId }
+    val recurring = plan != null && plan.frequency != Frequency.ONCE
     var confirm by remember(item) { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
         when {
             debt -> go("debt:" + item.debtId)
-            local && item.date <= today -> confirm = !confirm
+            local && (item.date <= today || recurring) -> confirm = !confirm
             local -> go("addPlan:" + item.planId)
         }
     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -215,16 +228,29 @@ private fun Book.eventRow(
         Text((if (income) "+" else "−") + money(item.amount), color = accent, fontWeight = FontWeight.SemiBold)
     }
     if (confirm) {
-        val account = accounts.find { it.id == plans.find { p -> p.id == item.planId }?.accountId }
-        Caption("Записать в журнал за ${item.date.format(shortDate)}? Счёт — ${account?.name.orEmpty()}.")
-        if (failed) Text("Проверьте счёт и данные плана.", color = negative)
-        Row {
+        val account = accounts.find { it.id == plan?.accountId }
+        if (item.date <= today) {
+            Caption("Записать в журнал за ${item.date.format(shortDate)}? Счёт — ${account?.name.orEmpty()}.")
+            if (failed) Text("Проверьте счёт и данные плана.", color = negative)
             Link("Провести") {
                 val next = runCatching { confirmPlan(item, today) }.getOrNull()
                 if (next != null) save(next) else failed = true
             }
-            Link("Отмена") { confirm = false }
         }
+        if (recurring) {
+            HorizontalDivider()
+            Title("Только на " + item.date.format(shortDate))
+            val amount = key(item.amount) {
+                parseMoney(field("Сумма на эту дату, ₽", BigDecimal.valueOf(item.amount, 2).toPlainString().replace('.', ','), true))
+            }
+            submit("Изменить сумму", amount != null && amount > 0) {
+                save(changeOccurrence(item.planId, item.date, amount))
+                confirm = false
+            }
+            Link("Пропустить эту дату") { save(changeOccurrence(item.planId, item.date, null)) }
+            Link("Изменить всю серию") { go("addPlan:" + item.planId) }
+        }
+        Link("Отмена") { confirm = false }
     }
 }
 
@@ -309,6 +335,10 @@ private fun Book.planList(save: (Book) -> Unit, go: (String) -> Unit) {
                 if (account == null || account.archived) {
                     Text("Вне прогноза. Выберите действующий счёт.", color = negative)
                 }
+                exceptions.filter { it.planId == item.id }.sortedBy { it.date }.forEach { change ->
+                    Caption(change.date + " · " + (change.amount?.let(::money) ?: "Пропуск"))
+                    Link("Сбросить исключение") { save(copy(exceptions = exceptions - change)) }
+                }
                 if (deleting) Caption("Удалить план? Проведённые операции останутся в журнале.")
                 Row {
                     if (deleting) {
@@ -352,6 +382,10 @@ private fun Book.planEditor(old: Planned?, go: (String) -> Unit, finish: (Book) 
     val category = if (income) old?.takeIf { it.kind == Kind.INCOME }?.category ?: "Доход" else {
         Title("Категория")
         categories[chips(categories, categories.indexOf(old?.category))]
+    }
+    if (old != null) {
+        val changes = exceptions.filter { it.planId == old.id }
+        if (changes.isNotEmpty()) Caption("Исключений в серии — ${changes.size}. Перед сменой расписания верните изменённые даты к исходным значениям в списке планов.")
     }
     Caption("План начнётся с выбранной даты. Записи в журнале не изменятся.")
     submit("Сохранить", title.isNotBlank() && amount != null && amount > 0 &&

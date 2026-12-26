@@ -29,7 +29,8 @@ fun Book.budget(today: LocalDate): MonthlyBudget {
     val expenses = pending.filter { it.kind == Kind.EXPENSE }
     val byId = plans.associateBy { it.id }
     val received = journal.income()
-    val income = if (incomePlan > 0) incomePlan else
+    val settings = settings(month)
+    val income = if (settings.income > 0) settings.income else
         Math.addExact(received, pending.filter { it.kind == Kind.INCOME }.map { it.amount }.total())
     // Покупки в кредит входят в лимиты. В свободном бюджете учитывается погашение,
     // а для покупок за собственные средства на карте — изменение их остатка.
@@ -42,7 +43,7 @@ fun Book.budget(today: LocalDate): MonthlyBudget {
         journal.filter { it.kind == Kind.PAYMENT }.map { it.amount }.total(),
         pending.filter { it.kind == Kind.PAYMENT }.map { it.amount }.total(),
         expenses.map { it.amount }.total(),
-        limits.map { (name, cap) ->
+        settings.limits.map { (name, cap) ->
             val impulse = name == "Спонтанные"
             val used = journal.filter { if (impulse) it.spontaneous else it.category == name }.expenses()
             val reserved = expenses.filter { !impulse && byId[it.planId]?.category == name }.map { it.amount }.total()
