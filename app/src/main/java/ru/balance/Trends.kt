@@ -67,38 +67,25 @@ internal fun Trends(
     end: YearMonth,
     tab: Int,
     impulse: Boolean,
-    source: List<Entry>,
-    value: (YearMonth) -> Long,
-    debtBook: Book? = null
+    data: Map<YearMonth, List<Long>>,
+    family: Boolean
 ) {
-    val debtHistory = tab == 2 && debtBook != null
+    val debtHistory = tab == 2 && family
     val pair = !impulse && tab in 0..1
     val title = when {
         impulse -> "Спонтанные траты"
         pair -> "Доходы и расходы"
         debtHistory -> "Остаток долгов"
         tab == 2 -> "Платежи по долгам"
-        debtBook != null -> "Собственный капитал"
+        family -> "Собственный капитал"
         else -> "Изменение баланса"
     }
     Panel {
         Title(title)
         val count = listOf(3, 6, 12)[chips(listOf("3 мес.", "6 мес.", "12 мес."), 1)]
-        val current = YearMonth.now()
         val months = (count - 1 downTo 0).map { back ->
             val month = end.minusMonths(back.toLong())
-            val rows = source.filter { it.date.startsWith(month.toString()) }
-            val values = when {
-                month > current -> emptyList()
-                debtHistory -> listOfNotNull(debtBook?.closingDebt(month, current))
-                tab == 3 && debtBook != null -> listOf(value(month))
-                rows.isEmpty() -> emptyList()
-                pair && rows.none { it.kind in setOf(Kind.INCOME, Kind.EXPENSE, Kind.REFUND) } -> emptyList()
-                pair -> listOf(rows.income(), rows.expenses())
-                tab == 2 && rows.none { it.kind == Kind.PAYMENT } -> emptyList()
-                else -> listOf(value(month))
-            }
-            Point(month, values)
+            Point(month, data.getValue(month))
         }
         if (months.all { it.amounts.isEmpty() }) {
             Caption("За этот период данных нет. Выберите другой месяц или увеличьте период.")

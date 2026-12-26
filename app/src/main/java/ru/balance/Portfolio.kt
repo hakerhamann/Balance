@@ -107,6 +107,39 @@ internal fun Book.Statements(card: Debt, save: (Book) -> Unit, go: (String) -> U
         val next = if (current.statement < today) cycle.period(offset + 1) else current
         Caption("Следующая выписка · " + next.statement.shortRu() + " · платёж " + next.due.shortRu())
     }
+    if (latest != null && latest.deadline >= latest.statement &&
+        lines.none { it.statement.deadline == latest.deadline.toString() }) {
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        Link(if (expanded) "Свернуть покупки" else "Проверить покупки к выписке") { expanded = !expanded }
+        if (expanded) Panel {
+            val review = remember(this@Statements, latest) { review(card, latest) }
+            Title("Покупки к " + latest.statement.shortRu())
+            Caption("Сверьте с банком. Возвраты уменьшают сумму, снятия и комиссии исключены.")
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(review.lines.size, key = { review.lines[it].entry.id }) { index ->
+                    val line = review.lines[index]
+                    val entry = line.entry
+                    Column {
+                        metric(entry.date.dayLabel() + " · " + entry.category, money(line.credit))
+                        Caption(line.reason + " · операция " + money(entry.amount))
+                        if (entry.kind == Kind.EXPENSE && entry.id !in feeLinks.values) {
+                            val excluded = entry.id in graceExcluded
+                            Link(if (excluded) "Вернуть в льготу" else "Исключить из льготы") {
+                                save(copy(graceExcluded = if (excluded) graceExcluded - entry.id
+                                    else graceExcluded + entry.id).checked())
+                            }
+                        }
+                    }
+                }
+            }
+            Highlight("До " + latest.deadline.toString().dayLabel(), money(review.amount), primary)
+            if (review.amount in 1..card.limit) submit("Подтвердить выписку", true) {
+                val statement = Statement(card.id, latest.statement.toString(), latest.deadline.toString(), review.amount)
+                save(copy(statements = statements + statement).checked())
+                expanded = false
+            }
+        }
+    }
     if (lines.isEmpty()) Link("Настроить основную выписку") { go("editDebt:" + card.id) }
     lines.forEach { line ->
         val term = line.statement
@@ -164,23 +197,28 @@ internal fun Book.CardRules(card: Debt, finish: (Book) -> Unit) {
             if (first == 1) "До конца льготы нужно покрыть и снятия." else "Сначала закрываются ближайшие выписки.")
         HorizontalDivider()
         Title("Комиссия за снятие")
-        val percent = parseMoney(field("Доля суммы, %", rule.percent.toLong().input(), true))
-        val fixed = parseMoney(field("Плюс фиксированная сумма, ₽", rule.fixed.input(), true))
-        val terms = billing(card)
+        val terms = tariff(card, LocalDate.now())
+        val since = field("Тариф действует с", LocalDate.now().toString())
+        val percent = parseMoney(field("Доля суммы, %", terms.percent.toLong().input(), true))
+        val fixed = parseMoney(field("Плюс фиксированная сумма, ₽", terms.fixed.input(), true))
         val free = parseMoney(field("Без комиссии в месяц, ₽", terms.free.input(), true))
         val minimum = parseMoney(field("Минимальная комиссия, ₽", terms.minimum.input(), true))
         Caption("В пределах лимита комиссия равна нулю. С превышения берём процент и фиксированную часть, но не меньше минимума.")
-        val valid = percent != null && percent in 0..10000 && fixed != null && fixed >= 0 &&
+        val valid = since.length == 10 && runCatching { LocalDate.parse(since).year in 1..9999 && since > "0001-01-01" }.getOrDefault(false) &&
+            percent != null && percent in 0..10000 && fixed != null && fixed >= 0 &&
             free != null && free >= 0 && minimum != null && minimum >= 0
         if (valid) {
             val value = rule.copy(percent = percent!!.toInt(), fixed = fixed!!)
-            val tariff = terms.copy(free = free!!, minimum = minimum!!)
+            val tariff = Billing(free = free!!, minimum = minimum!!)
             Highlight("Первые 10 000 ₽ за месяц", money(tariff.fee(value, 1000000)), primary)
         }
         Caption("Тариф действует на новые операции. Перед сохранением снятия можно уточнить комиссию по чеку.")
         submit("Сохранить тариф", valid) {
-            finish(withContract(card, rule.copy(cashFirst = first == 1, percent = percent!!.toInt(), fixed = fixed!!))
-                .withBilling(card, terms.copy(free = free!!, minimum = minimum!!)))
+            finish(setTariff(card, Tariff(since, percent!!.toInt(), fixed!!, free!!, minimum!!), first == 1))
+        }
+        tariffs[card.id].orEmpty().drop(1).asReversed().forEach {
+            metric(it.date.dayLabel(), it.percent.rateText() + " + " + money(it.fixed))
+            Caption("Лимит " + money(it.free) + " · минимум " + money(it.minimum))
         }
     }
 }
@@ -210,7 +248,9 @@ internal fun Book.NewRate(debt: Debt, finish: (Book) -> Unit) {
 @Composable
 internal fun Book.InterestMethod(debt: Debt, finish: (Book) -> Unit) {
     val value = billing(debt)
-    val due = LocalDate.parse(debt.due)
+    val anchor = LocalDate.parse(debt.due)
+    val due = nextPayment(debt)?.date ?: anchor
+    val previous = due.minusMonths(1).let { it.withDayOfMonth(minOf(it.lengthOfMonth(), anchor.dayOfMonth)) }
     Panel {
         Title(debt.name)
         val daily = chips(listOf("По месяцам", "По дням"), if (value.daily) 1 else 0) == 1
@@ -226,7 +266,7 @@ internal fun Book.InterestMethod(debt: Debt, finish: (Book) -> Unit) {
             else "Ставку на дату платежа делим на 12. Длина месяца не влияет на проценты.")
         HorizontalDivider()
         Title("Проценты за период")
-        Caption(due.minusMonths(1).plusDays(1).toString().dayLabel() + " — " + debt.due.dayLabel())
+        Caption(previous.plusDays(1).toString().dayLabel() + " — " + due.toString().dayLabel())
         val monthly = remember(this@InterestMethod, debt) { periodEstimate(debt, false) }
         val byDay = remember(this@InterestMethod, debt, selected) { periodEstimate(debt, true, selected) }
         MetricPair("По месяцам, ₽", monthly.input(), "По дням, ₽", byDay.input())

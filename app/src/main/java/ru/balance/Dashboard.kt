@@ -31,16 +31,23 @@ private fun CompactPanel(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-internal fun Book.Dashboard(go: (String) -> Unit) {
+internal fun Book.Dashboard(go: (String) -> Unit, model: BalanceModel?) {
     var hidden by rememberSaveable { mutableStateOf(false) }
     val today = LocalDate.now()
     val month = monthPicker()
-    val snapshot = remember(this, month) { overview(month) }
     val current = month == YearMonth.from(today)
-    val status = remember(this, today) { try { health(today) } catch (_: ArithmeticException) { null } }
-    val upcoming = remember(this, today) {
-        calendar(today, today.plusDays(90)).filter { it.kind != Kind.INCOME }.take(3)
+    fun display(value: Long) = if (hidden) "••• ₽" else money(value)
+    val data = if (model == null || entries.size < 1000) {
+        remember(this, month, today) { dashboardData(month, today) }
+    } else key(this, month, today) {
+        produceState<DashboardData?>(null) { value = model.dashboard(this@Dashboard, month, today) }.value
     }
+    if (data == null) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Action("＋  Добавить операцию") { go("entry") }
+        return
+    }
+    val (snapshot, status, upcoming, series) = data
     CompactPanel {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clickable(
@@ -60,7 +67,7 @@ internal fun Book.Dashboard(go: (String) -> Unit) {
                 fontWeight = FontWeight.Bold, color = ink)
         }
         Text(if (hidden) "•••••• ₽" else money(snapshot.balance), Modifier.clickable { go("accounts") }, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-        if (!hidden) balanceLine(this@Dashboard, month)
+        if (!hidden) balanceLine(series)
     }
     CompactPanel {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -72,7 +79,7 @@ internal fun Book.Dashboard(go: (String) -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Column(Modifier.weight(1f).clickable { go(if (index == 0) "analytics" else "expenses") }.heightIn(min = 44.dp)) {
                     Caption(pair.first)
-                    Title(money(pair.second))
+                    Title(display(pair.second))
                 }
             }
         }
@@ -81,10 +88,10 @@ internal fun Book.Dashboard(go: (String) -> Unit) {
     CompactPanel {
         Row(Modifier.fillMaxWidth().clickable { go("debts") }, verticalAlignment = Alignment.CenterVertically) {
             Text("Остаток долгов", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            Title(money(snapshot.debt))
+            Title(display(snapshot.debt))
             Icon(Icons.Rounded.ChevronRight, null, tint = primary)
         }
-        if (snapshot.principal > 0) {
+        if (hidden) Spacer(Modifier.height(4.dp)) else if (snapshot.principal > 0) {
             progress(snapshot.repaid, snapshot.principal, positive)
             Caption("Погашено по кредитам и займам · " + percent(snapshot.repaid, snapshot.principal))
         } else Caption(if (snapshot.debt == 0L) "Нет задолженности" else "Долг по кредитным картам")
@@ -102,9 +109,9 @@ internal fun Book.Dashboard(go: (String) -> Unit) {
             }.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.CalendarToday, null, Modifier.size(16.dp))
-                Text(event.date.shortRu(), style = MaterialTheme.typography.bodyMedium)
-                Text(event.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(money(event.amount), fontWeight = FontWeight.Bold)
+                Text(event.date.shortRu(), style = MaterialTheme.typography.bodyMedium, color = if (event.date < today) negative else MaterialTheme.colorScheme.onSurface)
+                Text(event.title, Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(display(event.amount), fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -123,7 +130,7 @@ internal fun Book.Dashboard(go: (String) -> Unit) {
                     else -> "Ориентир на день"
                 })
             }
-            status?.daily?.let { Text(money(it), fontWeight = FontWeight.Bold, color = ink) }
+            status?.daily?.let { Text(display(it), fontWeight = FontWeight.Bold, color = ink) }
             Icon(Icons.Rounded.ChevronRight, null, tint = ink)
         }
     }

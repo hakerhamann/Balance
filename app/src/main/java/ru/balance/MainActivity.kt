@@ -26,6 +26,11 @@ import androidx.navigation.compose.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import ru.balance.domain.Book
+import ru.balance.domain.dashboardData
+import ru.balance.domain.reportData
+import ru.balance.domain.ReportFilter
+import ru.balance.domain.Strategy
+import ru.balance.domain.plan
 import ru.balance.storage.*
 
 class BalanceApp : Application(), SyncProvider {
@@ -120,6 +125,19 @@ data class ScreenState(val doc: Document? = null, val busy: Boolean = false, val
 val Document.shared get() = space.startsWith("cloud:")
 
 class BalanceModel(app: Application, private val handle: SavedStateHandle) : AndroidViewModel(app) {
+    internal suspend fun plans(book: Book, strategy: Strategy, order: List<String>, extra: Long?, day: java.time.LocalDate) =
+        withContext(Dispatchers.Default) {
+            val base = book.plan(strategy, 0, order, today = day)
+            ensureActive()
+            base to if (extra == 0L) base else extra?.let { book.plan(strategy, it, order, today = day) }
+        }
+
+    internal suspend fun report(book: Book, request: ReportFilter) =
+        withContext(Dispatchers.Default) { book.reportData(request) { ensureActive() } }
+
+    internal suspend fun dashboard(book: Book, month: java.time.YearMonth, day: java.time.LocalDate) =
+        withContext(Dispatchers.Default) { book.dashboardData(month, day) }
+
     private val local = (app as BalanceApp).local
     val cloud = (app as BalanceApp).cloud
     private val repository: BookRepository = local
@@ -231,8 +249,11 @@ private val titles = tabs.associate { it.path to it.label } + mapOf(
 internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val holder = rememberSaveableStateHolder()
+    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    val largeLabels = scale > 1.15f
+    val labelSize = minOf(12f, androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / (28f * scale))
     Scaffold(bottomBar = {
-        NavigationBar(modifier = Modifier.navigationBarsPadding().height(68.dp), windowInsets = WindowInsets(0), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+        NavigationBar(modifier = Modifier.navigationBarsPadding().height(if (largeLabels) 94.dp else 68.dp), windowInsets = WindowInsets(0), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
             tabs.forEachIndexed { index, tab ->
                 NavigationBarItem(selected == index, { selected = index },
                     icon = {
@@ -245,7 +266,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                         }
                         Icon(image, null)
                     },
-                    label = { Text(tab.label, fontSize = 12.sp, maxLines = 2) },
+                    label = { Text(tab.label, Modifier.wrapContentWidth(unbounded = true), fontSize = labelSize.sp, maxLines = 1) },
                     colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
                         indicatorColor = MaterialTheme.colorScheme.surface, selectedTextColor = MaterialTheme.colorScheme.primary))
             }
@@ -308,7 +329,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                                     Text("Семейные данные изменились. Откройте форму заново.", color = Negative)
                                     Link("Назад", back)
                                 } else CompositionLocalProvider(LocalEdited provides { dirty = true }) {
-                                    Finance(route, doc.book, { vm.save(doc, it) }, go, back, if (doc.shared) vm.cloud.slot else 1, doc.space)
+                                    Finance(route, doc.book, { vm.save(doc, it) }, go, back, if (doc.shared) vm.cloud.slot else 1, doc.space, vm)
                                 }
                             }
                         }
