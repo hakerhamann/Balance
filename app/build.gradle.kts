@@ -30,12 +30,21 @@ android {
     defaultConfig {
         buildConfigField("String", "SUPABASE_URL", "\"$endpoint\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"$publicKey\"")
+        resValue("string", "app_label", "Баланс")
         applicationId = "ru.balance"
         minSdk = 26
         targetSdk = 35
         versionCode = 10
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    buildTypes {
+        getByName("debug") {
+            if (providers.gradleProperty("balanceDev").orNull == "true") {
+                applicationIdSuffix = ".dev"
+                resValue("string", "app_label", "Баланс DEV")
+            }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
