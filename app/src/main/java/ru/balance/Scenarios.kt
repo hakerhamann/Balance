@@ -73,7 +73,7 @@ internal fun CardOptions.CardBreakdown() {
     savings?.let { metric("Разница", money(it), if (it >= 0) positive else negative) }
     Caption("Закрытие со льготой — " + protectedEnd.shortDay() +
         (standardEnd?.let { ", без неё — " + it.shortDay() } ?: "") + ".")
-    Caption("Оценка по ставке покупок без новых операций, комиссий и пересчёта прошлых процентов.")
+    Caption("Оценка по ставкам карты без новых операций, комиссий и пересчёта прошлых процентов.")
 }
 
 @Composable

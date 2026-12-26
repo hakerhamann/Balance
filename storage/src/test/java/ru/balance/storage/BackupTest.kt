@@ -25,10 +25,11 @@ class BackupTest {
 
     @Test fun acceptsOriginalVersionWithoutPlanningFields() {
         val json = """{"accounts":[],"debts":[],"entries":[],"goals":[],"limits":{},"incomePlan":2500,"members":["Я"],"categories":["Дом"]}"""
-        for (version in listOf("BAL1", "BAL2", "BAL3")) {
+        for (version in listOf("BAL1", "BAL2", "BAL3", "BAL4")) {
             val payload = when (version) {
                 "BAL1" -> json
                 "BAL2" -> json.dropLast(1) + ""","plans":[]}"""
+                "BAL4" -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{},"moves":[]}"""
                 else -> json.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{}}"""
             }
             assertEquals(Book(incomePlan = 2500, categories = listOf("Дом")), legacy(version, payload))
@@ -57,9 +58,14 @@ class BackupTest {
             .withBudget(java.time.YearMonth.from(day), BudgetSettings(777, mapOf("Дом" to 55)))
             .changeOccurrence(sample.plans.first().id, day, 525)
             .moveOccurrence(sample.plans.first().id, day, day.plusDays(2))
-        val updated = encode(old)
-        assertEquals("BAL4", String(updated, 0, 4))
-        assertEquals(old, restore(updated))
+        val card = old.debts.last()
+        val portfolio = old.withDebt(card.copy(rate = 3000), "", day)
+            .withGoal(old.goals.first(), old.accounts.last().id)
+            .copy(statements = listOf(Statement(card.id, day.toString(), day.plusMonths(2).toString(), 500)))
+            .post(Entry(Kind.WITHDRAWAL, 800, old.accounts.first().id, day.toString(), debtId = card.id))
+        val updated = encode(portfolio)
+        assertEquals("BAL5", String(updated, 0, 4))
+        assertEquals(portfolio, restore(updated))
     }
 
     @Test fun rejectsPlanWithMissingAccountBeforeEncryption() {

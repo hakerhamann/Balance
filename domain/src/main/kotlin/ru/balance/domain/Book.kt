@@ -64,7 +64,7 @@ data class Goal(
 )
 
 @Serializable
-enum class Kind { EXPENSE, INCOME, TRANSFER, PAYMENT, REFUND, ADJUSTMENT }
+enum class Kind { EXPENSE, INCOME, TRANSFER, PAYMENT, REFUND, ADJUSTMENT, WITHDRAWAL }
 
 @Serializable
 data class Entry(
@@ -88,7 +88,7 @@ data class Entry(
     }
 
     internal val debtDelta: Long get() = when (kind) {
-        Kind.EXPENSE -> amount
+        Kind.EXPENSE, Kind.WITHDRAWAL -> amount
         Kind.PAYMENT -> interest - amount
         Kind.REFUND -> -amount
         else -> 0
@@ -119,7 +119,10 @@ data class Book(
     val budgets: Map<String, BudgetSettings> = emptyMap(),
     val exceptions: List<Occurrence> = emptyList(),
     val debtStarts: Map<String, String> = emptyMap(),
-    val moves: List<PlanMove> = emptyList()
+    val moves: List<PlanMove> = emptyList(),
+    val statements: List<Statement> = emptyList(),
+    val rates: List<RateChange> = emptyList(),
+    val goalAccounts: Map<String, String> = emptyMap()
 ) {
     init {
         require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }
@@ -167,7 +170,7 @@ data class Book(
             require(accountId.isEmpty() && debts.any { it.id == debtId && it.card }) { "Выберите кредитную карту" }
         } else {
             require(accounts.any { it.id == accountId && !it.archived }) { "Выберите действующий счёт" }
-            if (kind == Kind.PAYMENT) {
+            if (kind == Kind.PAYMENT || kind == Kind.WITHDRAWAL) {
                 require(debts.any { it.id == debtId }) { "Выберите долг" }
             } else require(debtId.isEmpty()) { "Лишняя привязка долга" }
         }
@@ -185,6 +188,7 @@ data class Book(
     fun checked(): Book {
         validatePlans()
         validatePeriods()
+        validatePortfolio()
         for (debt in debts) {
             val value = outstanding(debt)
             if (debt.card) {

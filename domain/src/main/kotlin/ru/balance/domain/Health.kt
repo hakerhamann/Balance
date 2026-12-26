@@ -36,8 +36,7 @@ private data class Due(val date: LocalDate, val minimum: Long, val extra: Long =
 private fun Book.dueWithGrace(
     card: Debt,
     today: LocalDate,
-    deadline: LocalDate,
-    required: Long,
+    end: LocalDate,
     regular: List<Due>
 ): List<Due> {
     val first = LocalDate.parse(card.due)
@@ -48,10 +47,24 @@ private fun Book.dueWithGrace(
         }
     }
     // Для уже начавшегося периода календарь знает о частичных платежах.
-    val byDeadline = regular.filter { it.date <= deadline }
-    val extra = (required - byDeadline.map { it.minimum }.total()).coerceAtLeast(0)
-    val later = if (required == remaining(card)) emptyList() else regular.filter { it.date > deadline }
-    return byDeadline + Due(deadline, 0, extra) + later
+    val rows = mutableListOf<Due>()
+    var pending = regular
+    var left = remaining(card)
+    var credit = 0L
+    for (line in graceLines(card, today)) {
+        val deadline = LocalDate.parse(line.statement.deadline)
+        if (deadline !in today..end || line.required == 0L) continue
+        val minimums = pending.takeWhile { it.date <= deadline }
+        pending = pending.drop(minimums.size)
+        rows += minimums
+        credit = Math.addExact(credit, minimums.map { it.minimum }.total())
+        val extra = (line.required - credit).coerceAtLeast(0)
+        credit = (credit - line.required).coerceAtLeast(0)
+        rows += Due(deadline, 0, extra)
+        left -= line.required
+    }
+    if (left > 0L) rows += pending
+    return rows
 }
 
 /** Равный дополнительный расход в каждый оставшийся день с учётом порядка денежных потоков. */
@@ -75,10 +88,10 @@ fun Book.health(today: LocalDate = LocalDate.now(), reserve: Long = 0): Health {
         val regular = calendar[debt.id].orEmpty().map { Due(it.date, it.amount) }
         val grace = if (debt.card) graceStatus(debt, today)?.takeIf { !it.expired && !it.covered } else null
         val rows = if (grace != null) {
-            val deadline = LocalDate.parse(debt.grace)
+            val deadline = LocalDate.parse(grace.deadline)
             if (deadline <= maxOf(soon, end))
                 urgent += DebtPriority(debt, PriorityReason.GRACE, deadline, grace.required)
-            if (deadline <= end) dueWithGrace(debt, today, deadline, grace.required, regular) else regular
+            if (deadline <= end) dueWithGrace(debt, today, end, regular) else regular
         } else regular
         obligations += rows.filter { it.date <= end }
         rows.firstOrNull { it.date <= soon && it.minimum > 0 }?.let {

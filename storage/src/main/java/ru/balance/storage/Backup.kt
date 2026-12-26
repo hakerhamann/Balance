@@ -24,7 +24,8 @@ object Backup {
     private const val LEGACY = 0x42414C31 // BAL1
     private const val PREVIOUS = 0x42414C32 // BAL2
     private const val MONTHLY = 0x42414C33 // BAL3
-    private const val MAGIC = 0x42414C34 // BAL4
+    private const val MOVES = 0x42414C34 // BAL4
+    private const val MAGIC = 0x42414C35 // BAL5
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -82,7 +83,7 @@ object Backup {
         val header = ByteArray(HEADER).also(stream::readFully)
         val buffer = ByteBuffer.wrap(header)
         val version = buffer.int
-        require((version == MAGIC || version == MONTHLY || version == PREVIOUS || version == LEGACY) && buffer.get() == scope)
+        require((version == MAGIC || version == MOVES || version == MONTHLY || version == PREVIOUS || version == LEGACY) && buffer.get() == scope)
         val salt = ByteArray(SALT).also { buffer.get(it) }
         val nonce = ByteArray(NONCE).also { buffer.get(it) }
         val length = buffer.int
@@ -97,12 +98,14 @@ object Backup {
             val book = format.decodeFromString<Book>(text)
             val canonical = format.encodeToString(book)
             // Сравниваем со строгой схемой исходной версии, включая порядок и обязательные поля.
-            val expected = when (version) {
+            val previous = when (version) {
                 LEGACY -> text.dropLast(1) + ""","plans":[],"budgets":{},"exceptions":[],"debtStarts":{},"moves":[]}"""
                 PREVIOUS -> text.dropLast(1) + ""","budgets":{},"exceptions":[],"debtStarts":{},"moves":[]}"""
                 MONTHLY -> text.dropLast(1) + ""","moves":[]}"""
                 else -> text
             }
+            val expected = if (version == MAGIC) previous else
+                previous.dropLast(1) + ""","statements":[],"rates":[],"goalAccounts":{}}"""
             require(text.endsWith("}") && canonical == expected)
             validate(book)
             book
@@ -142,7 +145,7 @@ object Backup {
                 require(e.accountId.isEmpty() && debtsById[e.debtId]?.card == true)
             } else {
                 require(e.accountId in accountsById)
-                require(if (e.kind == Kind.PAYMENT) e.debtId in debtsById else e.debtId.isEmpty())
+                require(if (e.kind == Kind.PAYMENT || e.kind == Kind.WITHDRAWAL) e.debtId in debtsById else e.debtId.isEmpty())
             }
             require(if (e.kind == Kind.TRANSFER) e.toId in accountsById && e.toId != e.accountId else e.toId.isEmpty())
         }
@@ -172,6 +175,7 @@ object Backup {
                 Kind.PAYMENT -> "Платёж"
                 Kind.REFUND -> "Возврат"
                 Kind.ADJUSTMENT -> "Корректировка"
+                Kind.WITHDRAWAL -> "Снятие наличных"
             }
             val row = listOf(
                 cell(e.date), label, e.amount.toString(), e.interest.toString(),

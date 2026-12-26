@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
-import ru.balance.domain.Book
+import ru.balance.domain.*
 import org.junit.Assert.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -21,7 +21,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import ru.balance.domain.demo
 import ru.balance.storage.Document
 
 @RunWith(RobolectricTestRunner::class)
@@ -124,6 +123,77 @@ class WorkspaceTest {
             gate.authenticated()
         }
         waitForSettings { !gate.enabled }
+    }
+
+    @Test fun creditCardPortfolioAndWithdrawal() {
+        val today = java.time.LocalDate.now()
+        val sample = demo()
+        val card = sample.debts.last()
+        val changed = sample.withDebt(card.copy(rate = 2650, cashRate = 3450), "", today)
+            .post(Entry(Kind.EXPENSE, 345000, "", today.toString(), debtId = card.id))
+        val state = androidx.compose.runtime.mutableStateOf(changed)
+        val route = androidx.compose.runtime.mutableStateOf("entry")
+        ui.setContent {
+            BalanceTheme("Светлая") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    androidx.compose.runtime.key(route.value) {
+                        Finance(route.value, state.value, { state.value = it }, { route.value = it }, { route.value = "debt:" + card.id })
+                    }
+                }
+            }
+        }
+        fun tap(name: String) = ui.onNodeWithText(name).performScrollTo().performClick()
+        tap("Снятие наличных")
+        ui.onNodeWithText("Сумма, ₽").performScrollTo().performTextReplacement("2000")
+        capture("withdrawal")
+        tap("Сохранить")
+        ui.runOnIdle { assertEquals(200000L, state.value.cardBalance(card).cash) }
+        capture("splitCard")
+        tap("Все выписки")
+        tap("Добавить выписку")
+        ui.onNodeWithText("Новые покупки, ₽").performScrollTo().performTextReplacement("3450")
+        ui.onNodeWithText("Сохранить выписку").performScrollTo()
+        capture("statementForm")
+        tap("Сохранить выписку")
+        ui.runOnIdle { assertEquals(345000L, state.value.statements.single().amount) }
+        ui.onNodeWithText("Покупки").performScrollTo()
+        capture("statements")
+        ui.runOnIdle { route.value = "debt:" + card.id }
+        tap("История ставок")
+        ui.onNodeWithText("История изменений").assertExists()
+        capture("rates")
+    }
+
+    @Test fun linkedGoalAndRepaidLoan() {
+        val sample = demo()
+        val loan = sample.debts.first()
+        val paid = sample.post(Entry(Kind.PAYMENT, sample.remaining(loan), sample.accounts.first().id, debtId = loan.id))
+        val state = androidx.compose.runtime.mutableStateOf(paid)
+        val route = androidx.compose.runtime.mutableStateOf("debts")
+        ui.setContent {
+            BalanceTheme("Светлая") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    androidx.compose.runtime.key(route.value) {
+                        Finance(route.value, state.value, { state.value = it }, { route.value = it }, { route.value = "goals" })
+                    }
+                }
+            }
+        }
+        fun tap(name: String) = ui.onNodeWithText(name).performScrollTo().performClick()
+        ui.onNodeWithText("Автомобиль").assertDoesNotExist()
+        tap("Архив кредитов · 1")
+        ui.onNodeWithText("Автомобиль").assertExists()
+        capture("archive")
+        tap("Открыть историю")
+        ui.onNodeWithText("Текущая задолженность").assertExists()
+        ui.runOnIdle { route.value = "goals" }
+        tap("Изменить цель")
+        tap("Резерв")
+        capture("linkedForm")
+        tap("Сохранить")
+        ui.onNodeWithText("Автоматически · Резерв").assertExists()
+        ui.onNodeWithText("Отметить взнос").assertDoesNotExist()
+        capture("linked")
     }
 
     @Test fun debtDateChangesHistoryWithoutChangingBalance() {

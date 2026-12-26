@@ -60,17 +60,42 @@ fun schedule(
     extra: Long = 0,
     reducePayment: Boolean = false,
     extraDate: String = debt.due,
-    policy: InterestPolicy = MonthlyInterest
+    policy: InterestPolicy = MonthlyInterest,
+    cash: Long = 0
 ): List<Installment> {
     if (balance <= 0 || debt.rate < 0 || debt.payment <= 0 || extra < 0) return emptyList()
     val due = runCatching { LocalDate.parse(debt.due) }.getOrNull() ?: return emptyList()
     val from = runCatching { LocalDate.parse(extraDate) }.getOrNull() ?: return emptyList()
     if (extra > 0 && from < due.minusMonths(1)) return emptyList()
     val recalculate = reducePayment && extra > 0
-    val term = if (recalculate) schedule(debt, balance, policy = policy).size else 0
+    val term = if (recalculate) schedule(debt, balance, policy = policy, cash = cash).size else 0
     if (recalculate && term == 0) return emptyList()
     val rows = mutableListOf<Installment>()
     var left = balance
+    fun accrued(days: Long, period: Long): Long {
+        val withdrawal = minOf(left, cash)
+        return Math.addExact(partialInterest(left - withdrawal, debt.rate, days, period),
+            partialInterest(withdrawal, debt.cashRate ?: debt.rate, days, period))
+    }
+    fun paymentFor(months: Int): Long {
+        if (cash == 0L || debt.cashRate == null || debt.cashRate == debt.rate)
+            return annuity(left, debt.rate, months)
+        // Подбираем минимальный целый взнос, погашающий обе части в пределах срока.
+        var low = 1L
+        var high = debt.payment
+        while (low < high) {
+            val candidate = low + (high - low) / 2
+            var rest = left
+            for (step in 0 until months) {
+                val principal = candidate - debt.monthlyCharge(rest, cash, 0, due)
+                if (principal <= 0L) break
+                rest -= minOf(rest, principal)
+                if (rest == 0L) break
+            }
+            if (rest == 0L) high = candidate else low = candidate + 1
+        }
+        return low
+    }
     var once = extra
     var payment = debt.payment
     repeat(MONTHS) { i ->
@@ -81,19 +106,20 @@ fun schedule(
             val start = due.plusMonths(i - 1L)
             val days = date.toEpochDay() - start.toEpochDay()
             val elapsed = from.toEpochDay() - start.toEpochDay()
-            val accrued = partialInterest(left, debt.rate, elapsed, days)
-            if (once <= accrued) return emptyList()
-            val paid = minOf(left, once - accrued)
+            val charged = accrued(elapsed, days)
+            if (once <= charged) return emptyList()
+            val paid = minOf(left, once - charged)
             left -= paid
-            rows += Installment(from.toString(), paid, accrued, left, paid + accrued)
+            rows += Installment(from.toString(), paid, charged, left, paid + charged)
             if (left == 0L) return rows
             once = 0
             if (recalculate) {
-                val newPayment = annuity(left, debt.rate, term - i)
+                val newPayment = paymentFor(term - i)
                 payment = minOf(payment, newPayment.coerceAtLeast(1L))
             }
-            partialInterest(left, debt.rate, days - elapsed, days)
-        } else policy.charge(left, debt.rate, date)
+            accrued(days - elapsed, days)
+        } else if (cash > 0 && policy === MonthlyInterest) debt.monthlyCharge(left, cash, 0, date)
+        else policy.charge(left, debt.rate, date)
         val last = term == i + 1
         if (payment <= interest && !last) return emptyList()
         val principal = if (last) left else minOf(left, payment - interest)
@@ -103,7 +129,7 @@ fun schedule(
             once = 0
             left -= added
             if (term > i + 1) {
-                payment = minOf(payment, annuity(left, debt.rate, term - i - 1).coerceAtLeast(1L))
+                payment = minOf(payment, paymentFor(term - i - 1).coerceAtLeast(1L))
             }
         }
         rows += Installment(date.toString(), principal + added, interest, left, added)
@@ -131,9 +157,10 @@ fun Book.compareEarly(
     val whenPaid = runCatching { LocalDate.parse(date) }.getOrNull() ?: return null
     if (whenPaid < today || amount <= 0 || debt.due < today.toString()) return null
     val left = remaining(debt)
-    val before = schedule(debt, left)
+    val cash = if (debt.card) cardBalance(debt).cash else 0L
+    val before = schedule(debt, left, cash = cash)
     if (before.isEmpty() || date >= before.last().date) return null
-    val after = schedule(debt, left, amount, reducePayment, date)
+    val after = schedule(debt, left, amount, reducePayment, date, cash = cash)
     val applied = after.firstOrNull { it.extra > 0 }?.extra ?: return null
     val saved = before.map { it.interest }.total() - after.map { it.interest }.total()
     return EarlyComparison(
@@ -169,6 +196,7 @@ fun Book.plan(
         Strategy.HYBRID -> high.sortedBy { high.indexOf(it) + small.indexOf(it) }
     }
     val dates = sorted.map { runCatching { LocalDate.parse(it.due) }.getOrNull() ?: return null }
+    val withdrawals = sorted.map { if (it.card) cardBalance(it).cash else 0L }
     val balances = sorted.map(::remaining).toMutableList()
     val timeline = mutableListOf<PlanMonth>()
     val start = YearMonth.from(dates.minOrNull()!!)
@@ -184,7 +212,8 @@ fun Book.plan(
             if (left > 0 && month >= first[index]) {
                 val date = dates[index].plusMonths(month - first[index])
                 end = maxOf(end, date)
-                val interest = policy.charge(left, debt.rate, date)
+                val interest = if (policy === MonthlyInterest) debt.monthlyCharge(left, withdrawals[index], 0, date)
+                    else policy.charge(left, debt.rate, date)
                 if (interest >= debt.payment) return null
                 val paid = minOf(left, debt.payment - interest)
                 cost = Math.addExact(cost, interest)

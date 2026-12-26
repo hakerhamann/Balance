@@ -3,69 +3,102 @@ package ru.balance.domain
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
-data class GraceStatus(
-    val required: Long,
-    val daysLeft: Long,
-    val additional: Long
-) {
+data class GraceStatus(val required: Long, val daysLeft: Long, val additional: Long, val deadline: String) {
     val expired get() = daysLeft < 0
     val covered get() = required == 0L
 }
 
-private fun Book.graceRequirement(card: Debt, today: LocalDate): Pair<LocalDate, Long>? {
-    if (!card.card || card.graceAmount <= 0L) return null
-    val until = runCatching { LocalDate.parse(card.grace) }.getOrNull() ?: return null
-    val cutoff = minOf(until, today).toString()
-    val onTime = active.filter { it.debtId == card.id && it.date <= cutoff }
-    val balanceAtCutoff = Math.addExact(card.opening, onTime.map { it.debtDelta }.total()).coerceAtLeast(0)
-    // Without a statement date, the manually entered amount is already a net amount.
-    val paid = if (card.graceSince.isEmpty()) 0L else {
-        val since = runCatching { LocalDate.parse(card.graceSince) }.getOrNull() ?: return null
-        if (since > until || since > today) return null
-        onTime.filter { it.kind == Kind.PAYMENT && it.date >= card.graceSince }
-            .map { it.amount - it.interest }.total()
+data class GraceLine(val statement: Statement, val required: Long)
+
+/** Суммы выписок независимы. Каждая копейка основного долга учитывается один раз. */
+fun Book.graceLines(card: Debt, today: LocalDate): List<GraceLine> {
+    if (!card.card) return emptyList()
+    val base = if (card.graceAmount > 0 && card.grace.isNotEmpty())
+        listOf(Statement(card.id, card.graceSince, card.grace, card.graceAmount)) else emptyList()
+    val terms = (base + statements.filter { it.cardId == card.id })
+        .filter { it.since <= today.toString() }.sortedBy { it.deadline }
+    if (terms.isEmpty()) return emptyList()
+    val left = terms.map { it.amount }.toMutableList()
+    active.filter { it.debtId == card.id && it.kind == Kind.PAYMENT && it.date <= today.toString() }
+        .sortedBy { it.date }.forEach { payment ->
+            var credit = payment.amount - payment.interest
+            for ((i, term) in terms.withIndex()) {
+                if (term.since.isEmpty() || payment.date !in term.since..term.deadline) continue
+                val used = minOf(credit, left[i])
+                left[i] -= used
+                credit -= used
+                if (credit == 0L) break
+            }
+        }
+    var available = cardBalance(card, today.toString()).purchases
+    return terms.mapIndexed { i, term ->
+        if (term.deadline < today.toString()) {
+            GraceLine(term, minOf(left[i], cardBalance(card, term.deadline).purchases))
+        } else {
+            val required = minOf(left[i], available)
+            available -= required
+            GraceLine(term, required)
+        }
     }
-    return until to minOf(balanceAtCutoff, (card.graceAmount - paid).coerceAtLeast(0))
 }
 
 fun Book.graceStatus(debt: Debt, today: LocalDate = LocalDate.now()): GraceStatus? {
-    val (until, required) = graceRequirement(debt, today) ?: return null
-    val additional = when {
-        until < today || required == 0L -> 0L
-        else -> {
-            val rows = forecast(debt, today)
-            if (rows.isEmpty()) required else rows.map { it.extra }.total()
-        }
+    val lines = graceLines(debt, today)
+    val line = lines.firstOrNull { it.required > 0 && it.statement.deadline >= today.toString() }
+        ?: lines.lastOrNull() ?: return null
+    val deadline = line.statement.deadline
+    val days = ChronoUnit.DAYS.between(today, LocalDate.parse(deadline))
+    val additional = if (days < 0 || line.required == 0L) 0L else {
+        val rows = forecast(debt, today)
+        if (rows.isEmpty()) line.required else rows.firstOrNull { it.date == deadline }?.extra ?: 0L
     }
-    return GraceStatus(required, ChronoUnit.DAYS.between(today, until), additional)
+    return GraceStatus(line.required, days, additional, deadline)
 }
 
-/** Сценарий сохранения льготы. Проценты взимаются только с суммы вне льготного остатка. */
-fun Book.forecast(debt: Debt, today: LocalDate = LocalDate.now()): List<Installment> {
+/** Сначала погашаются покупки с ближайшим сроком, затем прочие покупки, затем снятия. */
+fun Book.forecast(debt: Debt, today: LocalDate = LocalDate.now(), preserve: Boolean = true): List<Installment> {
     var left = remaining(debt)
-    val terms = graceRequirement(debt, today)
-    if (terms == null || terms.first < today || terms.second == 0L) return schedule(debt, left)
-    val due = runCatching { LocalDate.parse(debt.due) }.getOrNull() ?: return emptyList()
+    if (!debt.card) return schedule(debt, left)
+    val cash = cardBalance(debt).cash
+    val terms = if (!preserve) emptyList() else graceLines(debt, today)
+        .filter { it.required > 0 && it.statement.deadline >= today.toString() }
+    if (terms.isEmpty() && cash == 0L) return schedule(debt, left)
+    val due = LocalDate.parse(debt.due)
     if (due < today || debt.rate < 0 || debt.payment <= 0 || left == 0L) return emptyList()
-    val deadline = terms.first
-    var deferred = minOf(left, terms.second)
     val rows = mutableListOf<Installment>()
+    var index = 0
+    val required = terms.map { it.required }.toMutableList()
+    var deferred = required.total()
+    fun deadline() = terms.getOrNull(index)?.statement?.deadline
+    fun settle(): Long {
+        val amount = required[index++]
+        deferred -= amount
+        left -= amount
+        return amount
+    }
     repeat(MONTHS) { i ->
         val date = due.plusMonths(i.toLong())
-        if (date > deadline && deferred > 0) {
-            left -= deferred
-            rows += Installment(deadline.toString(), deferred, 0, left, deferred)
-            deferred = 0
+        val key = date.toString()
+        while (index < terms.size && terms[index].statement.deadline < key) {
+            val day = terms[index].statement.deadline
+            val extra = settle()
+            if (extra > 0) rows += Installment(day, extra, 0, left, extra)
             if (left == 0L) return rows
         }
-        val interest = MonthlyInterest.charge(left - deferred, debt.rate, date)
+        val interest = debt.monthlyCharge(left, cash, deferred, date)
         if (interest >= debt.payment) return emptyList()
         val principal = minOf(debt.payment - interest, left)
-        deferred = (deferred - principal).coerceAtLeast(0L)
-        val additional = if (date == deadline) deferred else 0L
-        deferred -= additional
-        left -= principal + additional
-        rows += Installment(date.toString(), principal + additional, interest, left, additional)
+        var paid = principal
+        while (paid > 0 && index < terms.size) {
+            val used = minOf(paid, required[index])
+            required[index] -= used
+            deferred -= used
+            paid -= used
+            if (required[index] == 0L) index++
+        }
+        left -= principal
+        val extra = if (deadline() == key) settle() else 0L
+        rows += Installment(key, principal + extra, interest, left, extra)
         if (left == 0L) return rows
     }
     return emptyList()

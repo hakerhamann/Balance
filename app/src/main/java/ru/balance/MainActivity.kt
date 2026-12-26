@@ -199,6 +199,7 @@ private val tabs = listOf(
     Tab("more","Ещё",Icons.Outlined.MoreHoriz)
 )
 private val titles = tabs.associate { it.path to it.label } + mapOf(
+    "statements" to "Выписки и льготы", "rates" to "Ставки", "archive" to "Архив кредитов",
     "health" to "Здоровье семьи", "spending" to "Анализ расходов", "forecast" to "Календарь платежей",
     "home" to "Наши финансы", "accounts" to "Счета и банки", "budget" to "Семейный бюджет",
     "goals" to "Финансовые цели", "calendar" to "Календарь платежей",

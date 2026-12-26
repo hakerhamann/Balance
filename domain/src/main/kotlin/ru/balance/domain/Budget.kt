@@ -36,7 +36,7 @@ fun Book.budget(today: LocalDate): MonthlyBudget {
     // а для покупок за собственные средства на карте — изменение их остатка.
     val before = copy(entries = active.filter { it.date < month.atDay(1).toString() })
     val after = copy(entries = before.entries + journal)
-    val cardCash = debts.filter { it.card }.map { before.ownOnCard(it) - after.ownOnCard(it) }.total()
+    val cardCash = debts.filter { it.card }.map { before.ownOnCard(it) - after.ownOnCard(it) - (after.cardBalance(it).ownWithdrawn - before.cardBalance(it).ownWithdrawn) }.total()
     val cashExpenses = Math.addExact(journal.filter { it.debtId.isEmpty() }.expenses(), cardCash)
     return MonthlyBudget(
         income, received, journal.expenses(), cashExpenses,
@@ -60,6 +60,7 @@ fun Goal.monthlySaving(today: LocalDate): Long {
 }
 
 fun Book.contribute(goalId: String, amount: Long): Book {
+    require(goalId !in goalAccounts) { "Для связанной цели пополните счёт" }
     val goal = goals.single { it.id == goalId }
     require(amount > 0 && amount <= goal.target - goal.saved)
     return copy(goals = goals.map { if (it.id == goalId) it.copy(saved = it.saved + amount) else it })
