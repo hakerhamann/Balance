@@ -93,6 +93,20 @@ internal fun Book.Statements(card: Debt, save: (Book) -> Unit, go: (String) -> U
         MetricPair("Долг за покупки", money(split.purchases), "Долг за снятия", money(split.cash))
         Caption("Укажите только новые покупки каждой выписки. Повторно включённый остаток предыдущей выписки нужно вычесть.")
     }
+    Link("Расчётный период") { go("cycle:" + card.id) }
+    val cycle = cycles[card.id]
+    val offset = cycle?.let {
+        java.time.temporal.ChronoUnit.MONTHS.between(java.time.YearMonth.from(LocalDate.parse(it.statement)),
+            java.time.YearMonth.from(today)).coerceAtLeast(0)
+    } ?: 0L
+    val current = cycle?.period(offset)
+    val latest = if (current != null && current.statement > today) {
+        if (offset > 0) cycle.period(offset - 1) else null
+    } else current
+    if (current != null) {
+        val next = if (current.statement < today) cycle.period(offset + 1) else current
+        Caption("Следующая выписка · " + next.statement.shortRu() + " · платёж " + next.due.shortRu())
+    }
     if (lines.isEmpty()) Link("Настроить основную выписку") { go("editDebt:" + card.id) }
     lines.forEach { line ->
         val term = line.statement
@@ -125,8 +139,8 @@ internal fun Book.Statements(card: Debt, save: (Book) -> Unit, go: (String) -> U
     if (!adding) Action("Добавить выписку") { adding = true }
     else Panel {
         Title("Новая выписка")
-        val since = field("Дата выписки", today.toString())
-        val end = field("Срок погашения", today.plusMonths(1).toString())
+        val since = field("Дата выписки", (latest?.statement ?: today).toString())
+        val end = field("Срок погашения", (latest?.deadline ?: today.plusMonths(1)).toString())
         val amount = parseMoney(field("Новые покупки, ₽", numeric = true))
         val dates = runCatching { LocalDate.parse(since) <= today && LocalDate.parse(end) >= LocalDate.parse(since) }.getOrDefault(false)
         val duplicate = lines.any { it.statement.deadline == end }
@@ -200,16 +214,48 @@ internal fun Book.InterestMethod(debt: Debt, finish: (Book) -> Unit) {
     Panel {
         Title(debt.name)
         val daily = chips(listOf("По месяцам", "По дням"), if (value.daily) 1 else 0) == 1
-        Caption(if (daily) "Для каждого дня берём действующую ставку и число дней в году — 365 или 366."
+        val selected = if (daily) {
+            val old = accrual(debt)
+            Title("Дней в году")
+            val bases = listOf(0, 365, 360)
+            val index = chips(listOf("По календарю", "365", "360"), bases.indexOf(old.basis))
+            Title("Округлять до копеек")
+            Accrual(bases[index], chips(listOf("В конце периода", "Каждый день"), if (old.roundDaily) 1 else 0) == 1)
+        } else accrual(debt)
+        Caption(if (daily) "Смена ставки учитывается со дня её вступления в силу."
             else "Ставку на дату платежа делим на 12. Длина месяца не влияет на проценты.")
         HorizontalDivider()
         Title("Проценты за период")
         Caption(due.minusMonths(1).plusDays(1).toString().dayLabel() + " — " + debt.due.dayLabel())
         val monthly = remember(this@InterestMethod, debt) { periodEstimate(debt, false) }
-        val byDay = remember(this@InterestMethod, debt) { periodEstimate(debt, true) }
+        val byDay = remember(this@InterestMethod, debt, selected) { periodEstimate(debt, true, selected) }
         MetricPair("По месяцам, ₽", monthly.input(), "По дням, ₽", byDay.input())
         Highlight("Выбранный расчёт", money(if (daily) byDay else monthly), primary)
         Caption("Оценка на текущий остаток без льгот и новых операций. Проведённые платежи останутся без изменений.")
-        Action("Сохранить метод") { finish(withBilling(debt, value.copy(daily = daily))) }
+        Action("Сохранить метод") { finish(copy(accruals = accruals + (debt.id to selected)).withBilling(debt, value.copy(daily = daily))) }
     }
+}
+
+@Composable
+internal fun Book.CycleForm(card: Debt, finish: (Book) -> Unit) {
+    val old = cycles[card.id]
+    val start = field("Дата начала периода", old?.start.orEmpty())
+    val end = field("Дата первой выписки", old?.statement.orEmpty())
+    val due = field("Дата обязательного платежа", old?.due ?: card.due)
+    val days = field("Дней льготы с начала периода", old?.graceDays?.toString().orEmpty(), true).toIntOrNull()
+    val last = chips(listOf("В число выписки", "В конце месяца"), if (old?.monthEnd == true) 1 else 0) == 1
+    val cycle = runCatching { CardCycle(start, end, due, days ?: 0, last) }.getOrNull()
+    if (cycle != null) Panel {
+        repeat(3) {
+            val term = cycle.period(it.toLong())
+            Title(term.start.shortRu() + " — " + term.statement.shortRu())
+            metric("Платёж", term.due.toString().dayLabel())
+            metric("Льгота до", term.deadline.toString().dayLabel())
+        }
+    }
+    Caption("Сверьте с банком. Даты подставляются при добавлении выписки. Суммы и договорный график не меняются.")
+    submit("Сохранить период", cycle != null) {
+        finish(copy(cycles = cycles + (card.id to requireNotNull(cycle))).checked())
+    }
+    if (old != null) Link("Отключить автоподстановку") { finish(copy(cycles = cycles - card.id)) }
 }

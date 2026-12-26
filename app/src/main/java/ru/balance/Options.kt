@@ -134,7 +134,7 @@ private fun SharedFamily(vm: BalanceModel) {
 private fun Item(icon: ImageVector, label: String, click: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = click).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null)
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
         Text(label, Modifier.weight(1f))
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -155,12 +155,13 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
                 Item(Icons.Outlined.ShoppingBag,"Спонтанные покупки") { go("spontaneous") }
             }
             Panel {
+                Item(Icons.Outlined.Settings,"Настройки") { go("settings") }
                 Item(Icons.Outlined.CalendarMonth,"Календарь платежей") { go("calendar") }
                 if (!doc.shared) Item(Icons.Outlined.Repeat,"Плановые операции") { go("planned") }
                 Item(Icons.AutoMirrored.Outlined.TrendingDown,"План погашения") { go("plan") }
                 Item(Icons.Outlined.Calculate,"Калькулятор") { go("calculator") }
                 Item(Icons.Outlined.Notifications,"Уведомления") { go("alerts") }
-                Item(Icons.Outlined.Settings,"Настройки") { go("settings") }
+
             }
             if (doc.shared) Link("Выйти из аккаунта") { vm.network { vm.cloud.logout() } } else Link("Сменить режим") { vm.leave() }
         }
@@ -194,6 +195,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         "family" -> {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 book.members.forEachIndexed { index, name ->
+                    if (index == 1) Icon(Icons.Outlined.Link, null, Modifier.align(Alignment.CenterVertically), tint = primary)
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Avatar(name.take(1)) { go("profile") }
                         Title(name)
@@ -212,7 +214,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
                 Title("Последние операции")
                 if (book.entries.isEmpty()) Text("Здесь появятся записи участников")
                 book.entries.takeLast(10).reversed().forEach {
-                    Text("${it.date} · ${it.member} · ${it.category}" + if (it.cancelled) " · отменено" else "")
+                    Text("${java.time.LocalDate.parse(it.date).shortRu()} · ${it.member} · ${it.category}" + if (it.cancelled) " · отменено" else "")
                 }
             }
         }
@@ -228,6 +230,6 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "security" -> SecurityOptions()
         "export" -> ExportOptions(doc)
-        "about" -> Panel { Title("Баланс · 1.0"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
+        "about" -> Panel { Title("Баланс · 1.1"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
     }
 }

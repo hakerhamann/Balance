@@ -27,6 +27,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import ru.balance.domain.Book
 import ru.balance.domain.Kind
+import ru.balance.domain.budget
+import ru.balance.domain.health
 import ru.balance.domain.calendar
 import ru.balance.domain.graceStatus
 
@@ -35,6 +37,8 @@ private const val NOTIFICATION_ID = 4001
 
 internal fun Book.needsReminder(today: LocalDate): Boolean =
     calendar(today, today.plusDays(1)).any { it.kind == Kind.PAYMENT || it.kind == Kind.EXPENSE } ||
+        budget(today).allowances.any { it.used > it.limit } ||
+        (accounts.any { !it.archived } && health(today).deficit > 0) ||
         debts.any { debt ->
             debt.card && graceStatus(debt, today)?.let { !it.covered && it.daysLeft in 0L..1L } == true
         }
@@ -71,17 +75,18 @@ private fun Context.setReminders(value: Boolean) = synchronized(deliveryLock) {
     Unit
 }
 
-internal fun reminderWindow(now: LocalDateTime, lastDay: String?): Boolean =
-    now.hour in 8..20 && now.toLocalDate().toString() != lastDay
+internal fun reminderWindow(now: LocalDateTime, lastDay: String?, start: Int = 8): Boolean =
+    now.hour in start..20 && now.toLocalDate().toString() != lastDay
 
 private fun Context.ready(now: LocalDateTime): Boolean =
-    enabled && reminderWindow(now, reminders.getString("lastDay", null)) && canNotify()
+    enabled && reminderWindow(now, reminders.getString("lastDay", null), reminders.getInt("hour", 8)) && canNotify()
 
 internal fun Context.deliverReminder(now: LocalDateTime) {
     // Отключение могло произойти во время чтения книги.
     synchronized(deliveryLock) {
         if (!ready(now)) return
         val open = Intent(this, MainActivity::class.java)
+            .putExtra("showReminders", true)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.icon_mark)
@@ -141,7 +146,10 @@ internal fun ReminderOptions() {
     Panel {
         Title("Напоминания на телефоне")
         Text("Платежи, плановые расходы и окончание льготы сегодня или завтра. Только для личной книги.")
-        Caption("Не чаще раза в день с 08:00 до 21:00. Суммы и названия скрыты. Android может задержать доставку.")
+        Caption("Также предупредим о перерасходе и риске нехватки денег. Не чаще раза в день до 21:00. Android может задержать доставку.")
+        val hours = listOf(8, 10, 12, 15, 18)
+        val hour = hours[chips(hours.map { "С $it:00" }, hours.indexOf(context.reminders.getInt("hour", 8)))]
+        LaunchedEffect(hour) { context.reminders.edit().putInt("hour", hour).apply() }
         if (!allowed && (denied || active || Build.VERSION.SDK_INT < 33)) {
             Text("Уведомления запрещены в Android. Проверьте разрешение и канал «Напоминания».")
             Link("Настройки Android") {

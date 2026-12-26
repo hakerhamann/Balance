@@ -22,7 +22,7 @@ fun BalanceTheme(theme: String, content: @Composable () -> Unit) {
     val scheme = if (dark) darkColorScheme(
         primary = Color(0xFFA8C8FF), onPrimary = Color(0xFF002967),
         surface = Color(0xFF1E2430), background = Color(0xFF10151D),
-        secondaryContainer = Color(0xFF203864)
+        surfaceVariant = Color(0xFF262F40), secondaryContainer = Color(0xFF203864)
     ) else lightColorScheme(
         primary = Blue, surface = Color.White, background = Color(0xFFF4F6FC),
         surfaceVariant = Color(0xFFE9EEF7), secondaryContainer = Color(0xFFDCE9FF),
@@ -33,6 +33,7 @@ fun BalanceTheme(theme: String, content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = scheme,
         typography = type.copy(
+            bodySmall = type.bodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp),
             bodyLarge = type.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp),
             titleMedium = type.titleMedium.copy(fontWeight = FontWeight.Bold),
             headlineSmall = type.headlineSmall.copy(fontWeight = FontWeight.Bold)
@@ -45,7 +46,7 @@ fun BalanceTheme(theme: String, content: @Composable () -> Unit) {
 fun Panel(content: @Composable ColumnScope.() -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = Corner, shadowElevation = 1.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .24f))) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp), content = content)
     }
 }
 

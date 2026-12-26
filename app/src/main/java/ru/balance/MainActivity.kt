@@ -49,8 +49,13 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     }
 
     private val vm by viewModels<BalanceModel>()
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         prompt = DevicePrompt(this, gate)
@@ -74,6 +79,13 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val state by vm.state.collectAsStateWithLifecycle()
         val theme by vm.theme.collectAsStateWithLifecycle("Системная")
         BalanceTheme(theme) {
+            val light = MaterialTheme.colorScheme.surface == androidx.compose.ui.graphics.Color.White
+            SideEffect {
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = light
+                    isAppearanceLightNavigationBars = light
+                }
+            }
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 val family by vm.cloud.document.collectAsStateWithLifecycle()
                 val doc = state.doc ?: family
@@ -119,6 +131,7 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
         if (space != null) open(space) else network { cloud.resume() }
     }
 
+    var showReminders by mutableStateOf(false)
     var generation by mutableIntStateOf(0)
         private set
 
@@ -199,7 +212,7 @@ private val tabs = listOf(
     Tab("more","Ещё",Icons.Outlined.MoreHoriz)
 )
 private val titles = tabs.associate { it.path to it.label } + mapOf(
-    "method" to "Начисление процентов", "newRate" to "Новая ставка", "rules" to "Тариф карты",
+    "cycle" to "Расчётный период", "method" to "Начисление процентов", "newRate" to "Новая ставка", "rules" to "Тариф карты",
     "statements" to "Выписки и льготы", "rates" to "Ставки", "archive" to "Архив кредитов",
     "health" to "Здоровье семьи", "spending" to "Анализ расходов", "forecast" to "Календарь платежей",
     "home" to "Наши финансы", "accounts" to "Счета и банки", "budget" to "Семейный бюджет",
@@ -232,7 +245,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                         }
                         Icon(image, null)
                     },
-                    label = { Text(tab.label, fontSize = 10.sp, maxLines = 1) },
+                    label = { Text(tab.label, fontSize = 12.sp, maxLines = 2) },
                     colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
                         indicatorColor = MaterialTheme.colorScheme.surface, selectedTextColor = MaterialTheme.colorScheme.primary))
             }
@@ -243,15 +256,30 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
             val root = tabs[selected].path
             val go: (String) -> Unit = { nav.navigate("page/$it") }
             val back: () -> Unit = { nav.popBackStack() }
+            LaunchedEffect(vm.showReminders, doc.space) {
+                if (vm.showReminders && doc.space == "personal") {
+                    vm.showReminders = false
+                    go("alerts")
+                }
+            }
             BackHandler(selected != 0) { selected = 0 }
             NavHost(nav, "page/$root", modifier = Modifier.padding(insets).imePadding()) {
                 composable("page/{route}") { stack ->
                     val route = stack.arguments!!.getString("route")!!
                     val page = route.substringBefore(':')
+                    var dirty by rememberSaveable { mutableStateOf(false) }
+                    var confirm by remember { mutableStateOf(false) }
+                    val form = page in setOf("rules","method","newRate","editDebt","addDebt","entry","account","pay","early","goal","contribution","categories","addPlan","cycle")
+                    val leave = { if (dirty && form) confirm = true else back() }
+                    BackHandler(dirty && form) { confirm = true }
+                    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+                        title = { Title("Выйти без сохранения?") },
+                        confirmButton = { Link("Выйти") { confirm = false; back() } },
+                        dismissButton = { Link("Продолжить ввод") { confirm = false } })
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Gutter),
-                        verticalArrangement = Arrangement.spacedBy(if (page == "home") 9.dp else 12.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(if (page == "home") 8.dp else 10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (route != root) IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад") }
+                            if (route != root) IconButton(leave) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад") }
                             if (page == "home") {
                                 Avatar(doc.book.members.joinToString("") { it.take(1) }) { go("family") }
                                 Spacer(Modifier.width(10.dp))
@@ -275,11 +303,13 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                                 Options(page, doc, vm, theme, go)
                             else -> {
                                 val initial = remember { doc }
-                                val editing = page in setOf("rules","method","newRate","editDebt","addDebt","entry","account","pay","early","goal","contribution","budget","categories")
+                                val editing = form || page == "budget"
                                 if (editing && doc.shared && initial != doc) {
                                     Text("Семейные данные изменились. Откройте форму заново.", color = Negative)
                                     Link("Назад", back)
-                                } else Finance(route, doc.book, { vm.save(doc, it) }, go, back, if (doc.shared) vm.cloud.slot else 1, doc.space)
+                                } else CompositionLocalProvider(LocalEdited provides { dirty = true }) {
+                                    Finance(route, doc.book, { vm.save(doc, it) }, go, back, if (doc.shared) vm.cloud.slot else 1, doc.space)
+                                }
                             }
                         }
                     }

@@ -59,7 +59,7 @@ internal fun Book.Dashboard(go: (String) -> Unit) {
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 fontWeight = FontWeight.Bold, color = ink)
         }
-        Text(if (hidden) "•••••• ₽" else money(snapshot.balance), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        Text(if (hidden) "•••••• ₽" else money(snapshot.balance), Modifier.clickable { go("accounts") }, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
         if (!hidden) balanceLine(this@Dashboard, month)
     }
     CompactPanel {
@@ -70,7 +70,7 @@ internal fun Book.Dashboard(go: (String) -> Unit) {
                 Icon(if (index == 0) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
                     null, Modifier.background(ink.copy(alpha=.1f), CircleShape).padding(5.dp).size(20.dp), tint = ink)
                 Spacer(Modifier.width(6.dp))
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).clickable { go(if (index == 0) "analytics" else "expenses") }.heightIn(min = 44.dp)) {
                     Caption(pair.first)
                     Title(money(pair.second))
                 }
@@ -108,6 +108,7 @@ internal fun Book.Dashboard(go: (String) -> Unit) {
             }
         }
     }
+    Action("＋  Добавить операцию") { go("entry") }
     CompactPanel {
         Row(Modifier.fillMaxWidth().clickable { go("health") }.heightIn(min = 44.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -126,5 +127,4 @@ internal fun Book.Dashboard(go: (String) -> Unit) {
             Icon(Icons.Rounded.ChevronRight, null, tint = ink)
         }
     }
-    Action("＋  Добавить операцию") { go("entry") }
 }

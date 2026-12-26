@@ -40,6 +40,7 @@ class NavigationTest {
         ui.onNodeWithText("Плюс фиксированная сумма, ₽").performScrollTo().performTextReplacement("290")
         ui.onNodeWithText(ru.balance.domain.money(58000)).assertExists()
         back()
+        ui.onNodeWithText("Выйти").performClick()
         tap("История ставок")
         tap("Добавить ставку")
         ui.onNodeWithText("Сохранить ставку").performScrollTo().assertIsDisplayed()

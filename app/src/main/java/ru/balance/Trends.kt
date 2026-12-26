@@ -78,6 +78,7 @@ internal fun Trends(
         pair -> "Доходы и расходы"
         debtHistory -> "Остаток долгов"
         tab == 2 -> "Платежи по долгам"
+        debtBook != null -> "Собственный капитал"
         else -> "Изменение баланса"
     }
     Panel {
@@ -90,6 +91,7 @@ internal fun Trends(
             val values = when {
                 month > current -> emptyList()
                 debtHistory -> listOfNotNull(debtBook?.closingDebt(month, current))
+                tab == 3 && debtBook != null -> listOf(value(month))
                 rows.isEmpty() -> emptyList()
                 pair && rows.none { it.kind in setOf(Kind.INCOME, Kind.EXPENSE, Kind.REFUND) } -> emptyList()
                 pair -> listOf(rows.income(), rows.expenses())
