@@ -71,9 +71,11 @@ internal fun Contract.charge(debt: Debt, left: Long, cash: Long, deferred: Long,
     return Math.addExact(part(purchases, buyWeight), part(withdrawn, cashWeight))
 }
 
-fun Book.periodEstimate(debt: Debt, daily: Boolean, rule: Accrual = accrual(debt)): Long {
+fun Book.periodEstimate(debt: Debt, daily: Boolean, rule: Accrual = accrual(debt),
+                        today: LocalDate = LocalDate.now()): Long {
+    val current = at(today)
+    if (current !== this) return current.periodEstimate(debt,daily,rule,today)
     val periods = dues(debt)
-    val end = periods.date(0)
     val cash = if (debt.card) cardBalance(debt).cash else 0L
     return periods.charge(0, remaining(debt), cash, 0, contract(debt), daily, rule)
 }

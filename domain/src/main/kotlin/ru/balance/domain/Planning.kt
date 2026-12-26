@@ -157,8 +157,16 @@ internal fun Book.paymentEvents(debt: Debt, from: LocalDate, through: LocalDate)
     }
 }
 
+/** Сохраняет фактическую дату просрочки. Для резерва учитываем её в первый день. */
+fun Book.overdue(today: LocalDate): List<PlannedEvent> {
+    val current = at(today)
+    return debts.flatMap { debt ->
+        current.paymentEvents(debt, LocalDate.parse(debt.due), today.minusDays(1))
+    }.sortedBy { it.date }
+}
+
 fun Book.dailyForecast(today: LocalDate, through: LocalDate): List<ForecastDay> {
-    val calendar = calendar(today, through, today).groupBy { it.date }
+    val calendar = (overdue(today) + calendar(today, through, today)).groupBy { maxOf(today, it.date) }
     var balance = at(today).cash
     return (0L..ChronoUnit.DAYS.between(today, through)).map { index ->
         val date = today.plusDays(index)

@@ -72,6 +72,10 @@ class BackupTest {
                 cycles = mapOf(card.id to CardCycle("2026-01-01", "2026-01-31", "2026-02-10", 50)),
                 accountStarts = mapOf(sample.accounts.first().id to "2020-01-01"))
             .withdraw(Entry(Kind.WITHDRAWAL, 800, old.accounts.first().id, day.toString(), debtId = card.id), 40, true)
+            .setTariff(card, Tariff("2026-02-01",230,50,3000,350), true)
+            .withOrder(listOf(card.id))
+            .post(Entry(Kind.EXPENSE,100,"",day.toString(),debtId=card.id,id="off"))
+            .copy(graceExcluded = setOf("off"))
         val updated = encode(portfolio)
         assertEquals("BAL9", String(updated, 0, 4))
         assertEquals(portfolio, restore(updated))

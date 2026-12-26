@@ -81,7 +81,7 @@ fun Book.health(today: LocalDate = LocalDate.now(), reserve: Long = 0): Health {
     val income = events.filter { it.kind == Kind.INCOME && it.date >= today }
     val expenses = events.filter { it.kind == Kind.EXPENSE }
     val soon = today.plusDays(7)
-    val calendar = copy(plans = emptyList()).calendar(today.minusDays(330), maxOf(end, soon), today)
+    val calendar = (overdue(today) + copy(plans = emptyList()).calendar(today, maxOf(end, soon), today))
         .groupBy { it.debtId }
     val obligations = mutableListOf<Due>()
     val urgent = mutableListOf<DebtPriority>()

@@ -60,6 +60,6 @@ fun Book.dashboardData(month: YearMonth, day: java.time.LocalDate): DashboardDat
     val current = at(day)
     return DashboardData(current.overview(month),
         try { current.health(day) } catch (_: ArithmeticException) { null },
-        current.calendar(day, day.plusDays(90), day).filter { it.kind != Kind.INCOME }.take(3),
+        (current.overdue(day) + current.calendar(day, day.plusDays(90), day)).filter { it.kind != Kind.INCOME }.take(3),
         current.balanceSeries(month, day))
 }

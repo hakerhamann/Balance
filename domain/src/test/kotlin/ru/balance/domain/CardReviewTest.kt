@@ -29,7 +29,7 @@ class CardReviewTest {
         assertEquals(3000L,book.tariff(card,period.statement).free)
         val fee = book.entries.last()
         assertEquals(500L,fee.amount)
-        fun Book.fix() = correctWithdrawal(cash,fee,6000,400,"2026-12-02","Чек")
+        fun Book.fix() = correctWithdrawal(this@CardReviewTest.cash,fee,6000,400,"2026-12-02","Чек")
         val fixed = book.fix()
         assertSame(fixed,fixed.fix())
         assertEquals(book.entries,fixed.revisions)

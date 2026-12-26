@@ -12,6 +12,8 @@ class UnifiedTest {
         val full = base.post(paid(400000,"a")).post(paid(600000,"b"))
         val partial = full.cancel("b")
         assertEquals(600000L, partial.nextPayment(loan)!!.amount)
+        assertEquals(600000L, partial.dailyForecast(day.plusDays(1), day.plusDays(1)).single().payments)
+        assertEquals(600000L, partial.dashboardData(java.time.YearMonth.from(day),day.plusDays(1)).upcoming.first().amount)
         assertEquals(600000L, partial.forecast(loan,day).first().payment)
         assertEquals(100000L, partial.forecast(loan,day).first().interest)
         assertEquals(1000000L, base.post(paid(500000,"early|x")).nextPayment(loan)!!.amount)

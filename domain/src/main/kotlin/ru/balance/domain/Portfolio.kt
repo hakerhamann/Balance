@@ -63,7 +63,8 @@ data class CardBalance(val purchases: Long, val cash: Long, val ownWithdrawn: Lo
 fun Book.cardBalance(card: Debt, through: String = "9999-12-31"): CardBalance =
     splitBalance(card, through) { _, _ -> }
 
-internal fun Book.splitBalance(card: Debt, through: String, onPayment: (Entry, Long) -> Unit): CardBalance {
+internal fun Book.splitBalance(card: Debt, through: String, onCash: (Entry, Long) -> Unit = { _, _ -> },
+                               onPayment: (Entry, Long) -> Unit): CardBalance {
     require(card.card)
     val cashFirst = contract(card).cashFirst
     var balance = card.opening
@@ -77,7 +78,9 @@ internal fun Book.splitBalance(card: Debt, through: String, onPayment: (Entry, L
         }
         if (e.kind == Kind.PAYMENT) {
             val principal = e.amount - e.interest
-            val toCash = if (cashFirst) minOf(cash, principal) else 0L
+            val purchases = (balance - cash).coerceAtLeast(0)
+            val toCash = minOf(cash, if (cashFirst) principal else (principal - purchases).coerceAtLeast(0))
+            onCash(e, toCash)
             cash -= toCash
             onPayment(e, principal - toCash)
         }
