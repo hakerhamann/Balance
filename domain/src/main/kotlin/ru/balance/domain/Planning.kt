@@ -135,7 +135,8 @@ fun Book.calendar(from: LocalDate, through: LocalDate): List<PlannedEvent> {
     }
     val paid = active.filter { it.kind == Kind.PAYMENT }.groupBy { it.debtId }
     for (debt in debts) {
-        var balance = remaining(debt)
+        val opening = remaining(debt)
+        var balance = opening
         val cash = if (debt.card) cardBalance(debt).cash else 0L
         val due = LocalDate.parse(debt.due)
         for (i in 0L until MONTHS.toLong()) {
@@ -150,7 +151,9 @@ fun Book.calendar(from: LocalDate, through: LocalDate): List<PlannedEvent> {
             // Проведённый основной долг уже вычтен из balance. Повторно его не списываем.
             if (outstanding <= 0L) continue
             val principalPaid = actual.map { it.amount - it.interest }.total()
-            val charge = debt.monthlyCharge(Math.addExact(balance, principalPaid), cash, 0, date)
+            val before = Math.addExact(balance, principalPaid)
+            val split = contract(debt).cashLeft(before, opening, cash)
+            val charge = effective(debt, date).monthlyCharge(before, split, 0, date)
             val interest = (charge - actual.map { it.interest }.total()).coerceAtLeast(0)
             val amount = minOf(outstanding, Math.addExact(balance, interest))
             if (date >= from) events += PlannedEvent(date, debt.name, Kind.PAYMENT, amount, debtId = debt.id)

@@ -50,7 +50,9 @@ private fun Book.dueWithGrace(
     val rows = mutableListOf<Due>()
     var pending = regular
     var left = remaining(card)
-    var credit = 0L
+    val priority = if (contract(card).cashFirst) cardBalance(card).cash else 0L
+    var credit = -priority
+    left -= priority
     for (line in graceLines(card, today)) {
         val deadline = LocalDate.parse(line.statement.deadline)
         if (deadline !in today..end || line.required == 0L) continue
@@ -135,8 +137,8 @@ fun Book.health(today: LocalDate = LocalDate.now(), reserve: Long = 0): Health {
     }
     val known = accounts.any { !it.archived } || liquid > 0
     val priority = urgent.minWithOrNull(compareBy<DebtPriority> { it.date }
-        .thenBy { it.reason }.thenByDescending { it.debt.rate })
-        ?: if (known && daily > 0) open.filter { it.rate > 0 }.maxByOrNull { it.rate }?.let {
+        .thenBy { it.reason }.thenByDescending { effective(it.debt, today).rate })
+        ?: if (known && daily > 0) open.filter { effective(it, today).rate > 0 }.maxByOrNull { effective(it, today).rate }?.let {
             DebtPriority(it, PriorityReason.RATE, null, remaining(it))
         } else null
     return Health(daily.takeIf { known }, days, balance, reserve, income.map { it.amount }.total(), payments,

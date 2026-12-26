@@ -28,6 +28,23 @@ class NavigationTest {
         ui.onNodeWithText("Общая задолженность").assertExists()
     }
 
+    @Test fun cardTariffAndRatePreview() {
+        demo()
+        fun tap(name: String) = ui.onNodeWithText(name).performScrollTo().performClick()
+        fun back() = ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
+        ui.onNodeWithText("Долги").performClick()
+        tap("Покупки")
+        tap("Тариф и порядок погашения")
+        tap("Снятия")
+        ui.onNodeWithText("Доля суммы, %").performScrollTo().performTextReplacement("2,9")
+        ui.onNodeWithText("Плюс фиксированная сумма, ₽").performScrollTo().performTextReplacement("290")
+        ui.onNodeWithText(ru.balance.domain.money(58000)).assertExists()
+        back()
+        tap("История ставок")
+        tap("Добавить ставку")
+        ui.onNodeWithText("Сохранить ставку").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun invalidExpenseIsNotSaved() {
         demo()
         ui.onNodeWithText("＋  Добавить операцию").performScrollTo().performClick()

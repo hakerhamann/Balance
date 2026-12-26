@@ -58,9 +58,13 @@ internal fun Book.validatePortfolio() {
 
 data class CardBalance(val purchases: Long, val cash: Long, val ownWithdrawn: Long)
 
-/** Погашение уменьшает сначала покупки, затем снятия. Переплата образует собственные средства. */
-fun Book.cardBalance(card: Debt, through: String = "9999-12-31"): CardBalance {
+
+fun Book.cardBalance(card: Debt, through: String = "9999-12-31"): CardBalance =
+    splitBalance(card, through) { _, _ -> }
+
+internal fun Book.splitBalance(card: Debt, through: String, onPayment: (Entry, Long) -> Unit): CardBalance {
     require(card.card)
+    val cashFirst = contract(card).cashFirst
     var balance = card.opening
     var cash = 0L
     var ownWithdrawn = 0L
@@ -69,6 +73,12 @@ fun Book.cardBalance(card: Debt, through: String = "9999-12-31"): CardBalance {
             val own = minOf(e.amount, Math.negateExact(balance.coerceAtMost(0L)))
             ownWithdrawn = Math.addExact(ownWithdrawn, own)
             cash = Math.addExact(cash, e.amount - own)
+        }
+        if (e.kind == Kind.PAYMENT) {
+            val principal = e.amount - e.interest
+            val toCash = if (cashFirst) minOf(cash, principal) else 0L
+            cash -= toCash
+            onPayment(e, principal - toCash)
         }
         balance = Math.addExact(balance, e.debtDelta)
         cash = minOf(cash, balance.coerceAtLeast(0L))

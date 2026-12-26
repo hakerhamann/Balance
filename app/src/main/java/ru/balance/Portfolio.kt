@@ -22,13 +22,28 @@ private fun Int?.rateText() = this?.let {
 } ?: "Не указана"
 
 @Composable
-internal fun Book.RateHistory(debt: Debt, go: (String) -> Unit) {
+internal fun Book.RateHistory(debt: Debt, save: (Book) -> Unit, go: (String) -> Unit) {
     Panel {
         Title(debt.name)
-        Highlight("Текущая ставка", debt.rate.rateText(), primary)
-        if (debt.card) metric("На снятие наличных", debt.cashRate.rateText())
+        Highlight("Текущая ставка", effective(debt).rate.rateText(), primary)
+        if (debt.card) metric("На снятие наличных", (effective(debt).cashRate ?: effective(debt).rate).rateText())
         Link("Изменить условия") { go("editDebt:" + debt.id) }
     }
+    val rule = contract(debt)
+    Title("Ставки по договору")
+    Caption("До первой даты действует базовая ставка " + debt.rate.rateText() + ". Для прогноза берём ставку на дату платежа.")
+    var removing by rememberSaveable { mutableStateOf("") }
+    rule.steps.forEach { step ->
+        Panel {
+            metric("С " + step.date.dayLabel(), step.rate.rateText(), primary)
+            if (debt.card) metric("На снятия", (step.cashRate ?: step.rate).rateText())
+            if (removing == step.date) {
+                Link("Подтвердить удаление") { save(withContract(debt, rule.copy(steps = rule.steps - step))) ; removing = "" }
+                Link("Отмена") { removing = "" }
+            } else Link("Удалить ставку") { removing = step.date }
+        }
+    }
+    Action("Добавить ставку") { go("newRate:" + debt.id) }
     Title("История изменений")
     val log = rates.filter { it.debtId == debt.id }.asReversed()
     if (log.isEmpty()) Caption("Здесь появятся изменения ставок после сохранения новых условий.")
@@ -40,7 +55,7 @@ internal fun Book.RateHistory(debt: Debt, go: (String) -> Unit) {
             if (it.cashBefore != it.cashAfter) metric("Наличные", it.cashBefore.rateText() + " → " + it.cashAfter.rateText())
         }
     }
-    Caption("Указана дата сохранения условий в приложении. Прогноз использует текущие ставки.")
+    Caption("Здесь указаны даты изменения базовых условий в приложении.")
 }
 
 @Composable
@@ -123,4 +138,50 @@ internal fun Book.Statements(card: Debt, save: (Book) -> Unit, go: (String) -> U
         Link("Отмена") { adding = false }
     }
     Caption("Основной долг распределяется от ближайшего срока к дальнему. Сверяйте суммы и порядок зачёта с банком.")
+}
+
+@Composable
+internal fun Book.CardRules(card: Debt, finish: (Book) -> Unit) {
+    val rule = contract(card)
+    Panel {
+        Title("Что погашать сначала")
+        val first = chips(listOf("Покупки", "Снятия"), if (rule.cashFirst) 1 else 0)
+        Caption("Порядок применяется ко всей истории карты и прогнозу. " +
+            if (first == 1) "До конца льготы нужно покрыть и снятия." else "Сначала закрываются ближайшие выписки.")
+        HorizontalDivider()
+        Title("Комиссия за снятие")
+        val percent = parseMoney(field("Доля суммы, %", rule.percent.toLong().input(), true))
+        val fixed = parseMoney(field("Плюс фиксированная сумма, ₽", rule.fixed.input(), true))
+        val valid = percent != null && percent in 0..10000 && fixed != null && fixed >= 0
+        if (valid) {
+            val value = rule.copy(percent = percent!!.toInt(), fixed = fixed!!)
+            Highlight("При снятии 10 000 ₽", money(value.fee(1000000)), primary)
+        }
+        Caption("Тариф действует на новые операции. Перед сохранением снятия можно уточнить комиссию по чеку.")
+        submit("Сохранить тариф", valid) {
+            finish(withContract(card, rule.copy(cashFirst = first == 1, percent = percent!!.toInt(), fixed = fixed!!)))
+        }
+    }
+}
+
+@Composable
+internal fun Book.NewRate(debt: Debt, finish: (Book) -> Unit) {
+    val rule = contract(debt)
+    Panel {
+        Title(debt.name)
+        val date = field("Действует с", LocalDate.now().plusMonths(1).toString())
+        val rate = parseMoney(field("Годовая ставка, %", numeric = true))
+        val cash = if (debt.card) field("На снятия, %", numeric = true) else ""
+        val cashRate = parseMoney(cash)
+        if (debt.card) Caption("Пустое поле для снятий означает ставку покупок.")
+        Caption("Ставка применяется к платежам с указанной даты до следующего изменения. Начисления за месяц по дням не делятся.")
+        val duplicate = rule.steps.any { it.date == date }
+        if (duplicate) Text("На эту дату уже задана ставка", color = negative)
+        submit("Сохранить ставку", !duplicate && date.length == 10 &&
+            runCatching { LocalDate.parse(date).year in 1..9999 }.getOrDefault(false) &&
+            rate != null && rate in 0..100000 && (cash.isEmpty() || cashRate != null && cashRate in 0..100000)) {
+            val step = RateStep(date, rate!!.toInt(), cashRate?.toInt())
+            finish(withContract(debt, rule.copy(steps = (rule.steps + step).sortedBy { it.date })))
+        }
+    }
 }

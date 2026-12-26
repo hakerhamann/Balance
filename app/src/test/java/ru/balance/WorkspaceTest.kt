@@ -156,12 +156,58 @@ class WorkspaceTest {
         capture("statementForm")
         tap("Сохранить выписку")
         ui.runOnIdle { assertEquals(345000L, state.value.statements.single().amount) }
-        ui.onNodeWithText("Покупки").performScrollTo()
+        ui.onNodeWithText("Долг за покупки").performScrollTo()
         capture("statements")
         ui.runOnIdle { route.value = "debt:" + card.id }
         tap("История ставок")
         ui.onNodeWithText("История изменений").assertExists()
         capture("rates")
+    }
+
+    @Test fun configureCardAndRecordCommission() {
+        val sample = demo()
+        val card = sample.debts.last()
+        val state = androidx.compose.runtime.mutableStateOf(sample)
+        val route = androidx.compose.runtime.mutableStateOf("debt:" + card.id)
+        ui.setContent {
+            BalanceTheme("Светлая") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    androidx.compose.runtime.key(route.value) {
+                        Finance(route.value, state.value, { state.value = it }, { route.value = it },
+                            { route.value = "debt:" + card.id })
+                    }
+                }
+            }
+        }
+        fun tap(name: String) = ui.onNodeWithText(name).performScrollTo().performClick()
+        fun write(name: String, value: String) = ui.onNodeWithText(name).performScrollTo().performTextReplacement(value)
+        tap("Тариф и порядок погашения")
+        tap("Снятия")
+        write("Доля суммы, %", "2,9")
+        write("Плюс фиксированная сумма, ₽", "290")
+        capture("tariff")
+        tap("Сохранить тариф")
+        ui.runOnIdle { assertTrue(state.value.contract(card).cashFirst) }
+        tap("История ставок")
+        tap("Добавить ставку")
+        write("Годовая ставка, %", "19,5")
+        write("На снятия, %", "31")
+        capture("newRate")
+        tap("Сохранить ставку")
+        tap("История ставок")
+        ui.runOnIdle { assertEquals(1950, state.value.contract(card).steps.single().rate) }
+        capture("scheduleRates")
+        ui.runOnIdle { route.value = "entry" }
+        tap("Снятие наличных")
+        write("Сумма, ₽", "10000")
+        ui.onNodeWithText("Со счёта").assertExists()
+        ui.onNodeWithText("Откуда списать комиссию").performScrollTo()
+        capture("commission")
+        tap("Сохранить")
+        ui.runOnIdle {
+            assertEquals(58000L, state.value.entries.last().amount)
+            assertEquals(1, state.value.feeLinks.size)
+        }
     }
 
     @Test fun linkedGoalAndRepaidLoan() {

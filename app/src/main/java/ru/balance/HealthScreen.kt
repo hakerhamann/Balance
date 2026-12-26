@@ -75,7 +75,7 @@ internal fun Book.HealthScreen(go: (String) -> Unit) {
 }
 
 @Composable
-private fun Recommendation(item: DebtPriority, go: (String) -> Unit) {
+private fun Book.Recommendation(item: DebtPriority, go: (String) -> Unit) {
     val debt = item.debt
     val date = item.date?.shortRu().orEmpty()
     val amount = money(item.amount)
@@ -85,7 +85,7 @@ private fun Recommendation(item: DebtPriority, go: (String) -> Unit) {
             PriorityReason.OVERDUE -> "Дата платежа $date прошла. Проверьте, остались ли к оплате $amount, и уточните дату у банка."
             PriorityReason.DUE -> "К $date предусмотрите $amount на очередной платёж."
             PriorityReason.GRACE -> "До $date для сохранения льготы нужно внести $amount. Уточните сумму в выписке."
-            PriorityReason.RATE -> "Здесь самая высокая ставка — " + java.math.BigDecimal.valueOf(debt.rate.toLong(), 2)
+            PriorityReason.RATE -> "Здесь самая высокая ставка — " + java.math.BigDecimal.valueOf(effective(debt).rate.toLong(), 2)
                 .stripTrailingZeros().toPlainString().replace('.', ',') + " %. После обязательных платежей сравните варианты досрочного взноса."
         })
         if (item.reason == PriorityReason.RATE) Link("Сравнить варианты") { go("calculator:" + debt.id) }

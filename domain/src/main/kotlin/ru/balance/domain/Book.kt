@@ -122,7 +122,9 @@ data class Book(
     val moves: List<PlanMove> = emptyList(),
     val statements: List<Statement> = emptyList(),
     val rates: List<RateChange> = emptyList(),
-    val goalAccounts: Map<String, String> = emptyMap()
+    val goalAccounts: Map<String, String> = emptyMap(),
+    val contracts: Map<String, Contract> = emptyMap(),
+    val feeLinks: Map<String, String> = emptyMap()
 ) {
     init {
         require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }
@@ -151,7 +153,12 @@ data class Book(
     val weightedRate: Int get() {
         val sum = totalDebt
         if (sum == 0L) return 0
-        return debts.sumOf { remaining(it).toBigDecimal() * it.rate.toBigDecimal() }
+        return debts.sumOf { debt ->
+            val terms = effective(debt)
+            val withdrawn = if (debt.card) cardBalance(debt).cash else 0L
+            (remaining(debt) - withdrawn).toBigDecimal() * terms.rate.toBigDecimal() +
+                withdrawn.toBigDecimal() * (terms.cashRate ?: terms.rate).toBigDecimal()
+        }
             .divide(sum.toBigDecimal(), 0, rounding).intValueExact()
     }
 
@@ -182,13 +189,15 @@ data class Book(
 
     fun cancel(id: String): Book {
         require(entries.any { it.id == id }) { "Операция не найдена" }
-        return copy(entries = entries.map { if (it.id == id) it.copy(cancelled = true) else it }).checked()
+        val pair = feeLinks[id] ?: feeLinks.entries.find { it.value == id }?.key
+        return copy(entries = entries.map { if (it.id == id || it.id == pair) it.copy(cancelled = true) else it }).checked()
     }
 
     fun checked(): Book {
         validatePlans()
         validatePeriods()
         validatePortfolio()
+        validateContracts()
         for (debt in debts) {
             val value = outstanding(debt)
             if (debt.card) {

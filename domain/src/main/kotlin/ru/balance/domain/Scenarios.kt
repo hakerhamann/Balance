@@ -39,10 +39,11 @@ fun Book.cardOptions(card: Debt, today: LocalDate = LocalDate.now()): CardOption
     val byDeadline = protectedRows.takeWhile { it.date <= status.deadline }
     val minimums = byDeadline.map { it.payment - it.extra }.total()
     val principal = byDeadline.map { it.principal - it.extra }.total()
+    val priority = if (contract(card).cashFirst) cardBalance(card).cash else 0L
     val days = status.daysLeft + 1
     val extra = status.additional
     return CardOptions(
-        balance - graceLines(card, today).filter { it.statement.deadline >= today.toString() }.map { it.required }.total(), minimums, minOf(principal, status.required), extra,
+        balance - graceLines(card, today).filter { it.statement.deadline >= today.toString() }.map { it.required }.total(), minimums, (principal - priority).coerceIn(0, status.required), extra,
         extra / days + if (extra % days == 0L) 0 else 1,
         protectedRows.map { it.interest }.total(),
         regular.takeIf { it.isNotEmpty() }?.map { it.interest }?.total(),

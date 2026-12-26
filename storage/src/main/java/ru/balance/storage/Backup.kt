@@ -25,7 +25,8 @@ object Backup {
     private const val PREVIOUS = 0x42414C32 // BAL2
     private const val MONTHLY = 0x42414C33 // BAL3
     private const val MOVES = 0x42414C34 // BAL4
-    private const val MAGIC = 0x42414C35 // BAL5
+    private const val PORTFOLIO = 0x42414C35 // BAL5
+    private const val MAGIC = 0x42414C36 // BAL6
     private const val SALT = 16
     private const val NONCE = 12
     private const val TAG = 16
@@ -83,7 +84,7 @@ object Backup {
         val header = ByteArray(HEADER).also(stream::readFully)
         val buffer = ByteBuffer.wrap(header)
         val version = buffer.int
-        require((version == MAGIC || version == MOVES || version == MONTHLY || version == PREVIOUS || version == LEGACY) && buffer.get() == scope)
+        require((version == MAGIC || version == PORTFOLIO || version == MOVES || version == MONTHLY || version == PREVIOUS || version == LEGACY) && buffer.get() == scope)
         val salt = ByteArray(SALT).also { buffer.get(it) }
         val nonce = ByteArray(NONCE).also { buffer.get(it) }
         val length = buffer.int
@@ -104,8 +105,10 @@ object Backup {
                 MONTHLY -> text.dropLast(1) + ""","moves":[]}"""
                 else -> text
             }
-            val expected = if (version == MAGIC) previous else
+            val portfolio = if (version == MAGIC || version == PORTFOLIO) previous else
                 previous.dropLast(1) + ""","statements":[],"rates":[],"goalAccounts":{}}"""
+            val expected = if (version == MAGIC) portfolio else
+                portfolio.dropLast(1) + ""","contracts":{},"feeLinks":{}}"""
             require(text.endsWith("}") && canonical == expected)
             validate(book)
             book
