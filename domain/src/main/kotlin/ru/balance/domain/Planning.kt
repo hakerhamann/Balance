@@ -114,7 +114,9 @@ fun Book.confirmPlan(id: String, date: LocalDate, today: LocalDate = LocalDate.n
 }
 
 /** Диапазон замкнутый. По картам в общий бюджет входит обязательный минимум без доплаты за льготу. */
-fun Book.calendar(from: LocalDate, through: LocalDate): List<PlannedEvent> {
+fun Book.calendar(from: LocalDate, through: LocalDate, today: LocalDate = LocalDate.now()): List<PlannedEvent> {
+    val snapshot = at(today)
+    if (snapshot !== this) return snapshot.calendar(from, through, today)
     val span = ChronoUnit.DAYS.between(from, through)
     require(span in 0L..365L) { "Укажите интервал до 366 дней" }
     val events = mutableListOf<PlannedEvent>()
@@ -138,27 +140,17 @@ fun Book.calendar(from: LocalDate, through: LocalDate): List<PlannedEvent> {
 }
 
 internal fun Book.paymentEvents(debt: Debt, from: LocalDate, through: LocalDate) = sequence {
-    val payments = regularPayments[debt.id].orEmpty()
+    val periods = dues(debt)
     val opening = remaining(debt)
     var balance = opening
     val cash = if (debt.card) cardBalance(debt).cash else 0L
-    val due = LocalDate.parse(debt.due)
     for (i in 0L until MONTHS.toLong()) {
-        val date = due.plusMonths(i)
+        val date = periods.date(i)
         if (balance == 0L || date > through) break
-        val next = due.plusMonths(i + 1)
-        val actual = payments.filter {
-            val on = LocalDate.parse(it.date)
-            on >= date && on < next
-        }
-        val outstanding = debt.payment - actual.map { it.amount }.total()
-        // Проведённый основной долг уже вычтен из balance. Повторно его не списываем.
-        if (outstanding <= 0L) continue
-        val principalPaid = actual.map { it.amount - it.interest }.total()
-        val before = Math.addExact(balance, principalPaid)
-        val split = contract(debt).cashLeft(before, opening, cash)
-        val charge = contract(debt).charge(debt, before, split, 0, due.plusMonths(i - 1), date, billing(debt).daily, accrual(debt))
-        val interest = (charge - actual.map { it.interest }.total()).coerceAtLeast(0)
+        val outstanding = periods.unpaid(i)
+        if (outstanding == 0L) continue
+        val split = contract(debt).cashLeft(balance, opening, cash)
+        val interest = periods.charge(i, balance, split, 0, contract(debt), billing(debt).daily, accrual(debt))
         val amount = minOf(outstanding, Math.addExact(balance, interest))
         if (date >= from) yield(PlannedEvent(date, debt.name, Kind.PAYMENT, amount, debtId = debt.id))
         balance -= (amount - interest).coerceAtLeast(0)
@@ -166,8 +158,8 @@ internal fun Book.paymentEvents(debt: Debt, from: LocalDate, through: LocalDate)
 }
 
 fun Book.dailyForecast(today: LocalDate, through: LocalDate): List<ForecastDay> {
-    val calendar = calendar(today, through).groupBy { it.date }
-    var balance = cash
+    val calendar = calendar(today, through, today).groupBy { it.date }
+    var balance = at(today).cash
     return (0L..ChronoUnit.DAYS.between(today, through)).map { index ->
         val date = today.plusDays(index)
         val events = calendar[date].orEmpty()

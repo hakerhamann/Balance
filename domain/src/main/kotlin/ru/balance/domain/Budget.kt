@@ -25,7 +25,7 @@ data class MonthlyBudget(
 fun Book.budget(today: LocalDate): MonthlyBudget {
     val month = YearMonth.from(today)
     val journal = active.filter { it.date.startsWith(month.toString()) }
-    val pending = calendar(month.atDay(1), month.atEndOfMonth())
+    val pending = calendar(month.atDay(1), month.atEndOfMonth(), today)
     val expenses = pending.filter { it.kind == Kind.EXPENSE }
     val byId = plans.associateBy { it.id }
     val received = journal.income()

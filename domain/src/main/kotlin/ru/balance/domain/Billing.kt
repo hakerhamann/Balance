@@ -16,7 +16,7 @@ fun Book.withBilling(debt: Debt, value: Billing) =
     copy(billingRules = billingRules + (debt.id to value)).checked()
 
 fun Book.freeCash(card: Debt, day: LocalDate): Long {
-    var available = billing(card).free
+    var available = tariff(card, day).free
     if (available == 0L) return 0
     val start = day.withDayOfMonth(1).toString()
     val end = day.toString()
@@ -72,7 +72,8 @@ internal fun Contract.charge(debt: Debt, left: Long, cash: Long, deferred: Long,
 }
 
 fun Book.periodEstimate(debt: Debt, daily: Boolean, rule: Accrual = accrual(debt)): Long {
-    val end = LocalDate.parse(debt.due)
+    val periods = dues(debt)
+    val end = periods.date(0)
     val cash = if (debt.card) cardBalance(debt).cash else 0L
-    return contract(debt).charge(debt, remaining(debt), cash, 0, end.minusMonths(1), end, daily, rule)
+    return periods.charge(0, remaining(debt), cash, 0, contract(debt), daily, rule)
 }

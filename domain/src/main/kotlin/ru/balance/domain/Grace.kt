@@ -59,15 +59,18 @@ fun Book.graceStatus(debt: Debt, today: LocalDate = LocalDate.now()): GraceStatu
 
 /** При приоритете снятий для сохранения льготы нужно покрыть и остаток снятий. */
 fun Book.forecast(debt: Debt, today: LocalDate = LocalDate.now(), preserve: Boolean = true): List<Installment> {
+    val snapshot = at(today)
+    if (snapshot !== this) return snapshot.forecast(debt, today, preserve)
+    val periods = dues(debt)
     val rule = contract(debt)
     val daily = billing(debt).daily
     var left = remaining(debt)
-    if (!debt.card) return schedule(debt, left, rule = rule, daily = daily, accrual = accrual(debt))
+    if (!debt.card) return schedule(debt, left, rule = rule, daily = daily, accrual = accrual(debt), periods = periods)
     var cash = cardBalance(debt).cash
     val terms = if (!preserve) emptyList() else graceLines(debt, today)
         .filter { it.required > 0 && it.statement.deadline >= today.toString() }
-    if (terms.isEmpty() && cash == 0L) return schedule(debt, left, rule = rule, daily = daily, accrual = accrual(debt))
-    val due = LocalDate.parse(debt.due)
+    if (terms.isEmpty()) return schedule(debt, left, cash = cash, rule = rule, daily = daily, accrual = accrual(debt), periods = periods)
+    val due = periods.date(0)
     if (due < today || debt.rate < 0 || debt.payment <= 0 || left == 0L) return emptyList()
     val rows = mutableListOf<Installment>()
     var index = 0
@@ -82,9 +85,9 @@ fun Book.forecast(debt: Debt, today: LocalDate = LocalDate.now(), preserve: Bool
         left -= amount + priority
         return amount + priority
     }
-    var previous = due.minusMonths(1)
+    var previous = periods.date(-1)
     repeat(MONTHS) { i ->
-        val date = due.plusMonths(i.toLong())
+        val date = periods.date(i.toLong())
         val key = date.toString()
         while (index < terms.size && terms[index].statement.deadline < key) {
             val day = terms[index].statement.deadline
@@ -95,10 +98,12 @@ fun Book.forecast(debt: Debt, today: LocalDate = LocalDate.now(), preserve: Bool
             if (extra > 0) rows += Installment(day, extra, charge, left, Math.addExact(extra, charge))
             if (left == 0L) return rows
         }
-        val interest = rule.charge(debt, left, cash, deferred, previous, date, daily, accrual(debt))
+        val minimum = periods.unpaid(i.toLong())
+        if (minimum == 0L) { previous = date; return@repeat }
+        val interest = periods.charge(i.toLong(), left, cash, deferred, rule, daily, accrual(debt), previous)
         previous = date
-        if (interest >= debt.payment) return emptyList()
-        val principal = minOf(debt.payment - interest, left)
+        if (interest >= minimum) return emptyList()
+        val principal = minOf(minimum - interest, left)
         val toCash = if (rule.cashFirst) minOf(principal, cash) else 0L
         cash = minOf(cash - toCash, left - principal)
         var paid = principal - toCash

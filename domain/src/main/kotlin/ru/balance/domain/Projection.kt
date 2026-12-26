@@ -64,14 +64,16 @@ fun schedule(
     cash: Long = 0,
     rule: Contract = Contract(),
     daily: Boolean = false,
-    accrual: Accrual = Accrual()
+    accrual: Accrual = Accrual(),
+    periods: Dues? = null
 ): List<Installment> {
     if (balance <= 0 || debt.rate < 0 || debt.payment <= 0 || extra < 0) return emptyList()
     val due = runCatching { LocalDate.parse(debt.due) }.getOrNull() ?: return emptyList()
     val from = runCatching { LocalDate.parse(extraDate) }.getOrNull() ?: return emptyList()
-    if (extra > 0 && from < due.minusMonths(1)) return emptyList()
+    val dates = periods ?: Dues(debt, emptyList())
+    if (extra > 0 && from < dates.date(-1)) return emptyList()
     val recalculate = reducePayment && extra > 0
-    val term = if (recalculate) schedule(debt, balance, policy = policy, cash = cash, rule = rule, daily = daily, accrual = accrual).size else 0
+    val term = if (recalculate) schedule(debt, balance, policy = policy, cash = cash, rule = rule, daily = daily, accrual = accrual, periods = dates).size else 0
     if (recalculate && term == 0) return emptyList()
     val rows = mutableListOf<Installment>()
     var left = balance
@@ -92,8 +94,8 @@ fun schedule(
             val candidate = low + (high - low) / 2
             var rest = left
             for (step in 0 until months) {
-                val on = due.plusMonths((term - months + step).toLong())
-                val previous = due.plusMonths((term - months + step - 1).toLong())
+                val on = dates.date((term - months + step).toLong())
+                val previous = dates.date((term - months + step - 1).toLong())
                 val start = if (daily && step == 0) maxOf(previous, from) else previous
                 val principal = candidate - rule.charge(debt, rest,
                     rule.cashLeft(rest, balance, cash), 0, start, on, daily, accrual)
@@ -108,11 +110,12 @@ fun schedule(
     var once = extra
     var payment = debt.payment
     repeat(MONTHS) { i ->
-        val date = due.plusMonths(i.toLong())
+        val date = dates.date(i.toLong())
+        if (dates.unpaid(i.toLong()) == 0L) return@repeat
         val interest = if (once > 0 && from < date) {
             // Дробление периода поддерживается только для стандартной месячной модели.
             if (policy !== MonthlyInterest) return emptyList()
-            val start = due.plusMonths(i - 1L)
+            val start = dates.date(i - 1L)
             val days = date.toEpochDay() - start.toEpochDay()
             val elapsed = from.toEpochDay() - start.toEpochDay()
             val charged = accrued(elapsed, days, from)
@@ -127,12 +130,13 @@ fun schedule(
                 payment = minOf(payment, newPayment.coerceAtLeast(1L))
             }
             accrued(days - elapsed, days, date)
-        } else if (policy === MonthlyInterest) rule.charge(debt, left,
-            rule.cashLeft(left, balance, cash), 0, due.plusMonths(i - 1L), date, daily, accrual)
+        } else if (policy === MonthlyInterest) dates.charge(i.toLong(), left,
+            rule.cashLeft(left, balance, cash), 0, rule, daily, accrual)
         else policy.charge(left, rule.terms(debt, date).rate, date)
         val last = term == i + 1
-        if (payment <= interest && !last) return emptyList()
-        val principal = if (last) left else minOf(left, payment - interest)
+        val installment = dates.unpaid(i.toLong(), payment)
+        if (installment <= interest && !last) return emptyList()
+        val principal = if (last) left else minOf(left, installment - interest)
         left -= principal
         val added = if (date == from) minOf(once, left) else 0L
         if (added > 0) {
@@ -165,12 +169,15 @@ fun Book.compareEarly(
     today: LocalDate = LocalDate.now()
 ): EarlyComparison? {
     val whenPaid = runCatching { LocalDate.parse(date) }.getOrNull() ?: return null
-    if (whenPaid < today || amount <= 0 || debt.due < today.toString()) return null
+    val snapshot = at(today)
+    if (snapshot !== this) return snapshot.compareEarly(debt, amount, date, reducePayment, today)
+    val periods = dues(debt)
+    if (whenPaid < today || amount <= 0 || periods.date(0) < today) return null
     val left = remaining(debt)
     val cash = if (debt.card) cardBalance(debt).cash else 0L
-    val before = schedule(debt, left, cash = cash, rule = contract(debt), daily = billing(debt).daily, accrual = accrual(debt))
+    val before = schedule(debt, left, cash = cash, rule = contract(debt), daily = billing(debt).daily, accrual = accrual(debt), periods = periods)
     if (before.isEmpty() || date >= before.last().date) return null
-    val after = schedule(debt, left, amount, reducePayment, date, cash = cash, rule = contract(debt), daily = billing(debt).daily, accrual = accrual(debt))
+    val after = schedule(debt, left, amount, reducePayment, date, cash = cash, rule = contract(debt), daily = billing(debt).daily, accrual = accrual(debt), periods = periods)
     val applied = after.firstOrNull { it.extra > 0 }?.extra ?: return null
     val saved = before.map { it.interest }.total() - after.map { it.interest }.total()
     return EarlyComparison(
@@ -192,12 +199,15 @@ data class Plan(
 fun Book.plan(
     strategy: Strategy,
     extra: Long = 0,
-    order: List<String> = emptyList(),
-    policy: InterestPolicy = MonthlyInterest
+    order: List<String> = customOrder,
+    policy: InterestPolicy = MonthlyInterest,
+    today: LocalDate = LocalDate.now()
 ): Plan? {
+    val snapshot = at(today)
+    if (snapshot !== this) return snapshot.plan(strategy, extra, order, policy, today)
     val open = debts.filter { remaining(it) > 0 }
     if (extra < 0 || open.isEmpty() || open.any { it.rate < 0 || it.payment <= 0 }) return null
-    val high = open.sortedByDescending { effective(it).rate }
+    val high = open.sortedByDescending { effective(it, today).rate }
     val small = open.sortedBy(::remaining)
     val sorted = when (strategy) {
         Strategy.AVALANCHE -> high
@@ -205,7 +215,8 @@ fun Book.plan(
         Strategy.CUSTOM -> open.sortedBy { order.indexOf(it.id).takeIf { n -> n >= 0 } ?: Int.MAX_VALUE }
         Strategy.HYBRID -> high.sortedBy { high.indexOf(it) + small.indexOf(it) }
     }
-    val dates = sorted.map { runCatching { LocalDate.parse(it.due) }.getOrNull() ?: return null }
+    val periods = runCatching { sorted.map(::dues) }.getOrNull() ?: return null
+    val dates = periods.map { it.date(0) }
     val withdrawals = sorted.map { if (it.card) cardBalance(it).cash else 0L }
     val opening = sorted.map(::remaining)
     val balances = opening.toMutableList()
@@ -216,21 +227,23 @@ fun Book.plan(
     var end = dates.minOrNull()!!
     repeat(MONTHS) { month ->
         val costBefore = cost
-        val budget = Math.addExact(extra, sorted.indices.filter { first[it] <= month }.map { sorted[it].payment }.total())
+        val budget = Math.addExact(extra, sorted.indices.filter { first[it] <= month }.map { periods[it].unpaid(month - first[it]) }.total())
         var available = budget
         sorted.forEachIndexed { index, debt ->
             val left = balances[index]
             if (left > 0 && month >= first[index]) {
-                val date = dates[index].plusMonths(month - first[index])
+                val i = month - first[index]
+                val minimum = periods[index].unpaid(i)
+                if (minimum == 0L) return@forEachIndexed
+                val date = periods[index].date(i)
                 end = maxOf(end, date)
                 val rule = contract(debt)
                 val cash = rule.cashLeft(left, opening[index], withdrawals[index])
-                val previous = dates[index].plusMonths(month - first[index] - 1)
                 val interest = if (policy === MonthlyInterest)
-                    rule.charge(debt, left, cash, 0, previous, date, billing(debt).daily, accrual(debt))
+                    periods[index].charge(i, left, cash, 0, rule, billing(debt).daily, accrual(debt))
                     else policy.charge(left, rule.terms(debt, date).rate, date)
-                if (interest >= debt.payment) return null
-                val paid = minOf(left, debt.payment - interest)
+                if (interest >= minimum) return null
+                val paid = minOf(left, minimum - interest)
                 cost = Math.addExact(cost, interest)
                 balances[index] -= paid
                 available -= paid + interest

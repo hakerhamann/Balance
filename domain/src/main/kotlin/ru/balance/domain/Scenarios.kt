@@ -29,9 +29,7 @@ data class CardOptions(
 /** Минимумы включают проценты. Льготную сумму уменьшает только погашенный основной долг. */
 fun Book.cardOptions(card: Debt, today: LocalDate = LocalDate.now()): CardOptions? {
     val status = graceStatus(card, today) ?: return null
-    if (status.covered || status.expired || card.due < today.toString()) return null
-    // При частичном платеже за текущий период банк должен обновить оставшийся минимум.
-    if (active.any { it.debtId == card.id && it.kind == Kind.PAYMENT && it.date >= card.due }) return null
+    if (status.covered || status.expired || at(today).dues(card).date(0) < today) return null
     val protectedRows = forecast(card, today)
     if (protectedRows.isEmpty()) return null
     val balance = remaining(card)

@@ -68,9 +68,9 @@ fun Book.revise(previous: Entry, updated: Entry): Book {
 data class PaymentDue(val date: LocalDate, val amount: Long)
 
 /** Остаток первого непокрытого взноса, без изменения договорной даты. */
-fun Book.nextPayment(debt: Debt): PaymentDue? {
+fun Book.nextPayment(debt: Debt, today: LocalDate = LocalDate.now()): PaymentDue? {
     val first = LocalDate.parse(debt.due)
-    val event = paymentEvents(debt, first, first.plusMonths(MONTHS.toLong())).firstOrNull() ?: return null
+    val event = at(today).paymentEvents(debt, first, first.plusMonths(MONTHS.toLong())).firstOrNull() ?: return null
     return PaymentDue(event.date, event.amount)
 }
 

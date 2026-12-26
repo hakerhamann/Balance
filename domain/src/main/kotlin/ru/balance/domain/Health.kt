@@ -39,8 +39,8 @@ private fun Book.dueWithGrace(
     end: LocalDate,
     regular: List<Due>
 ): List<Due> {
-    val first = LocalDate.parse(card.due)
-    if (first >= today && active.none { it.debtId == card.id && it.kind == Kind.PAYMENT && it.date >= card.due }) {
+    val first = dues(card).date(0)
+    if (first >= today) {
         val rows = forecast(card, today)
         if (rows.isNotEmpty()) return rows.map {
             Due(LocalDate.parse(it.date), it.payment - it.extra, it.extra)
@@ -77,11 +77,11 @@ fun Book.health(today: LocalDate = LocalDate.now(), reserve: Long = 0): Health {
     val days = month.lengthOfMonth() - today.dayOfMonth + 1
     val liquid = Math.addExact(accounts.filterNot { it.archived }.map(::balance).total(), debts.map(::ownOnCard).total())
     val budget = budget(today)
-    val events = calendar(month.atDay(1), end)
+    val events = calendar(month.atDay(1), end, today)
     val income = events.filter { it.kind == Kind.INCOME && it.date >= today }
     val expenses = events.filter { it.kind == Kind.EXPENSE }
     val soon = today.plusDays(7)
-    val calendar = copy(plans = emptyList()).calendar(today.minusDays(330), maxOf(end, soon))
+    val calendar = copy(plans = emptyList()).calendar(today.minusDays(330), maxOf(end, soon), today)
         .groupBy { it.debtId }
     val obligations = mutableListOf<Due>()
     val urgent = mutableListOf<DebtPriority>()

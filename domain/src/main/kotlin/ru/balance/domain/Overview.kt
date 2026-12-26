@@ -53,3 +53,13 @@ fun Book.balanceSeries(month: YearMonth, through: java.time.LocalDate): List<Lon
     var balance = 0L
     return changes.map { balance = Math.addExact(balance, it); balance }
 }
+
+data class DashboardData(val snapshot: Overview, val status: Health?, val upcoming: List<PlannedEvent>, val series: List<Long>)
+
+fun Book.dashboardData(month: YearMonth, day: java.time.LocalDate): DashboardData {
+    val current = at(day)
+    return DashboardData(current.overview(month),
+        try { current.health(day) } catch (_: ArithmeticException) { null },
+        current.calendar(day, day.plusDays(90), day).filter { it.kind != Kind.INCOME }.take(3),
+        current.balanceSeries(month, day))
+}

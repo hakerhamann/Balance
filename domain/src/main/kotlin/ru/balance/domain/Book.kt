@@ -130,7 +130,10 @@ data class Book(
     val accruals: Map<String, Accrual> = emptyMap(),
     val cycles: Map<String, CardCycle> = emptyMap(),
     val revisions: List<Entry> = emptyList(),
-    val priorTerms: List<Debt> = emptyList()
+    val priorTerms: List<Debt> = emptyList(),
+    val customOrder: List<String> = emptyList(),
+    val tariffs: Map<String, List<Tariff>> = emptyMap(),
+    val graceExcluded: Set<String> = emptySet()
 ) {
     init {
         require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }
@@ -138,6 +141,7 @@ data class Book(
         require(debts.distinctBy { it.id }.size == debts.size)
     }
 
+    internal val lastEntryDate by lazy { entries.maxOfOrNull { it.date }.orEmpty() }
     val active: List<Entry> by lazy { entries.filterNot { it.cancelled } }
 
     // Индексы принадлежат неизменяемому снимку. При copy строятся заново.
@@ -210,6 +214,13 @@ data class Book(
     }
 
     fun checked(): Book {
+        require(customOrder.distinct() == customOrder && customOrder.all { id -> debts.any { it.id == id } })
+        tariffs.forEach { (id, rows) ->
+            require(debts.any { it.id == id && it.card } && rows.firstOrNull()?.date == "0001-01-01")
+            require(rows.zipWithNext().all { (a,b) -> a.date <= b.date })
+        }
+        if (graceExcluded.isNotEmpty()) require(entries.filter { it.kind == Kind.EXPENSE && it.debtId.isNotBlank() }
+            .map { it.id }.toSet().containsAll(graceExcluded))
         validateUpdates()
         validatePlans()
         validatePeriods()
