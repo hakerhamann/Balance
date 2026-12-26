@@ -34,8 +34,8 @@ android {
         applicationId = "ru.balance"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.1"
+        versionCode = 12
+        versionName = "1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
@@ -57,6 +57,7 @@ dependencies {
     testImplementation(platform(libs.bom))
     testImplementation(libs.composeTest)
     testImplementation(libs.robolectric)
+    testImplementation("androidx.work:work-testing:2.10.0")
     debugImplementation(libs.testManifest)
     implementation(project(":domain"))
     implementation(project(":storage"))

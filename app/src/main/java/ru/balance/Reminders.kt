@@ -30,13 +30,14 @@ import ru.balance.domain.Kind
 import ru.balance.domain.budget
 import ru.balance.domain.health
 import ru.balance.domain.calendar
+import ru.balance.domain.overdue
 import ru.balance.domain.graceStatus
 
 private const val CHANNEL = "personal-planning"
 private const val NOTIFICATION_ID = 4001
 
 internal fun Book.needsReminder(today: LocalDate): Boolean =
-    calendar(today, today.plusDays(1)).any { it.kind == Kind.PAYMENT || it.kind == Kind.EXPENSE } ||
+    overdue(today).isNotEmpty() || calendar(today, today.plusDays(1), today).any { it.kind == Kind.PAYMENT || it.kind == Kind.EXPENSE } ||
         budget(today).allowances.any { it.used > it.limit } ||
         (accounts.any { !it.archived } && health(today).deficit > 0) ||
         debts.any { debt ->
@@ -62,7 +63,7 @@ internal fun Context.prepareChannel() {
 
 private val deliveryLock = Any()
 
-private fun Context.setReminders(value: Boolean) = synchronized(deliveryLock) {
+internal fun Context.setReminders(value: Boolean) = synchronized(deliveryLock) {
     val scheduler = WorkManager.getInstance(applicationContext)
     reminders.edit().putBoolean("enabled", value).apply()
     if (value) {
@@ -76,7 +77,7 @@ private fun Context.setReminders(value: Boolean) = synchronized(deliveryLock) {
 }
 
 internal fun reminderWindow(now: LocalDateTime, lastDay: String?, start: Int = 8): Boolean =
-    now.hour in start..20 && now.toLocalDate().toString() != lastDay
+    now.hour in start..20 && (lastDay == null || now.toLocalDate().toString() > lastDay)
 
 private fun Context.ready(now: LocalDateTime): Boolean =
     enabled && reminderWindow(now, reminders.getString("lastDay", null), reminders.getInt("hour", 8)) && canNotify()
@@ -102,13 +103,21 @@ internal fun Context.deliverReminder(now: LocalDateTime) {
     }
 }
 
-class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+class ReminderWorker internal constructor(
+    context: Context, params: WorkerParameters,
+    private val now: () -> LocalDateTime,
+    private val load: suspend () -> Book
+) : CoroutineWorker(context, params) {
+    constructor(context: Context, params: WorkerParameters) : this(context, params,
+        { LocalDateTime.now() }, { (context.applicationContext as BalanceApp).local.open("personal").book })
+
     override suspend fun doWork(): Result {
         val app = applicationContext as BalanceApp
         return try {
-            val now = LocalDateTime.now()
-            if (app.ready(now) && app.local.open("personal").book.needsReminder(now.toLocalDate())) {
-                app.deliverReminder(LocalDateTime.now())
+            val started = now()
+            if (app.ready(started) && load().needsReminder(started.toLocalDate())) {
+                val finished = now()
+                if (finished.toLocalDate() == started.toLocalDate()) app.deliverReminder(finished)
             }
             Result.success()
         } catch (e: CancellationException) {
