@@ -16,6 +16,8 @@ class UpdatesTest {
         val dated = book.copy(accounts = listOf(wallet, second), accountStarts = mapOf(wallet.id to "2024-02-29"))
         assertEquals(0L, dated.overview(month.minusMonths(1)).balance)
         assertEquals(100000L, dated.overview(month).change)
+        assertEquals(0L, dated.netWorth(month))
+        assertEquals(-100000L, dated.netWorth(month.minusMonths(1)))
         assertEquals(100000L, book.overview(month.minusMonths(1)).balance)
         val transfer = Entry(Kind.TRANSFER, 50, second.id, "2024-02-28", toId = wallet.id)
         assertThrows(IllegalArgumentException::class.java) { dated.post(transfer) }

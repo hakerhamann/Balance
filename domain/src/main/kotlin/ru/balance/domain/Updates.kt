@@ -81,3 +81,6 @@ fun List<Entry>.averageExpenses(end: YearMonth, months: Int): Long {
     return filter { it.date in first..last }.expenses().toBigDecimal()
         .divide(months.toBigDecimal(), 0, rounding).longValueExact()
 }
+
+fun Book.netWorth(month: YearMonth): Long =
+    Math.subtractExact(balanceSeries(month, month.atEndOfMonth()).last(), closingDebt(month, month) ?: 0L)
