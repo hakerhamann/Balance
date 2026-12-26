@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.ViewModel
@@ -110,12 +111,16 @@ internal fun TransferDialog(files: BookFiles, doc: Document?, vm: BalanceModel) 
         exporting -> "Зашифровать"
         else -> "Открыть копию"
     }
-    AlertDialog(
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        onDismissRequest = files::clear,
-        title = { Title(if (preview == null) label else "Проверка перед заменой") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Явная ширина исключает повторные измерения полей пароля по содержимому.
+    Dialog(
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn, usePlatformDefaultWidth = false),
+        onDismissRequest = files::clear
+    ) {
+        Surface(Modifier.padding(20.dp).widthIn(max = 480.dp).fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Title(if (preview == null) label else "Проверка перед заменой")
                 if (preview != null) {
                     Text("В копии счетов — ${preview.accounts.size}, долгов — ${preview.debts.size}, операций — ${preview.entries.size}, планов — ${preview.plans.size}.")
                     Text("Остаток сейчас — " + money(doc.book.cash))
@@ -129,57 +134,55 @@ internal fun TransferDialog(files: BookFiles, doc: Document?, vm: BalanceModel) 
                 } else if (action == Transfer.UNDO) {
                     Text("Проверить последнюю локальную версию до восстановления?")
                 } else Text("Записать журнал без шифрования? В нём ${doc.book.entries.size} операций.")
-            }
-        },
-        dismissButton = { TextButton(files::clear) { Text("Отмена") } },
-        confirmButton = {
-            TextButton(enabled = valid, onClick = {
-                if (preview != null) {
-                    files.clear()
-                    vm.restore(doc, preview)
-                } else {
-                    val pass = password.toCharArray()
-                    password = ""
-                    repeat = ""
-                    val uri = files.uri
-                    files.mode = null
-                    vm.fileOperation {
-                        val result = try {
-                            withContext(Dispatchers.IO) {
-                                when (action) {
-                                    Transfer.OPEN -> checkNotNull(resolver.openInputStream(checkNotNull(uri))).use {
-                                        Backup.decrypt(doc.space, pass, it)
-                                    }
-                                    Transfer.UNDO -> vm.previous(doc.space)
-                                    else -> {
-                                        checkNotNull(resolver.openOutputStream(checkNotNull(uri), "wt")).use {
-                                            if (exporting) Backup.encrypt(doc.space, doc.book, pass, it)
-                                            else Backup.csv(doc.book, it)
+                TextButton(files::clear, Modifier.fillMaxWidth()) { Text("Отмена") }
+                TextButton(modifier = Modifier.fillMaxWidth(), enabled = valid, onClick = {
+                    if (preview != null) {
+                        files.clear()
+                        vm.restore(doc, preview)
+                    } else {
+                        val pass = password.toCharArray()
+                        password = ""
+                        repeat = ""
+                        val uri = files.uri
+                        files.mode = null
+                        vm.fileOperation {
+                            val result = try {
+                                withContext(Dispatchers.IO) {
+                                    when (action) {
+                                        Transfer.OPEN -> checkNotNull(resolver.openInputStream(checkNotNull(uri))).use {
+                                            Backup.decrypt(doc.space, pass, it)
                                         }
-                                        null
+                                        Transfer.UNDO -> vm.previous(doc.space)
+                                        else -> {
+                                            checkNotNull(resolver.openOutputStream(checkNotNull(uri), "wt")).use {
+                                                if (exporting) Backup.encrypt(doc.space, doc.book, pass, it)
+                                                else Backup.csv(doc.book, it)
+                                            }
+                                            null
+                                        }
                                     }
                                 }
+                            } catch (e: Exception) {
+                                files.clear()
+                                throw e
+                            } finally { pass.fill('\u0000') }
+                            if (result != null) {
+                                files.preview = result
+                                files.mode = action
+                            } else {
+                                files.clear()
+                                vm.notice(when (action) {
+                                    Transfer.UNDO -> "Нет версии для отката."
+                                    Transfer.COPY -> "Зашифрованная копия сохранена."
+                                    else -> "Журнал CSV сохранён."
+                                })
                             }
-                        } catch (e: Exception) {
-                            files.clear()
-                            throw e
-                        } finally { pass.fill('\u0000') }
-                        if (result != null) {
-                            files.preview = result
-                            files.mode = action
-                        } else {
-                            files.clear()
-                            vm.notice(when (action) {
-                                Transfer.UNDO -> "Нет версии для отката."
-                                Transfer.COPY -> "Зашифрованная копия сохранена."
-                                else -> "Журнал CSV сохранён."
-                            })
                         }
                     }
-                }
-            }) { Text(label) }
+                }) { Text(label) }
+            }
         }
-    )
+    }
 }
 
 @Composable
