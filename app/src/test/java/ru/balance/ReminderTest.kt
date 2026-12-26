@@ -77,4 +77,21 @@ class ReminderTest {
         manager.cancelAll()
         prefs.edit().clear().apply()
     }
+
+    @Test fun overspendAndLaterCashGapTriggerSeparately() {
+        val day = today.withDayOfMonth(5)
+        val wallet = Account("Кошелёк",10000)
+        val purchase = Entry(Kind.EXPENSE,2000,wallet.id,day.toString(),"Дом")
+        val base = Book(accounts=listOf(wallet)).post(purchase)
+        assertFalse(base.needsReminder(day))
+        val limited = base.withBudget(java.time.YearMonth.from(day),BudgetSettings(12000,mapOf("Дом" to 1999L)))
+        assertEquals(0L,limited.health(day).deficit)
+        assertTrue(limited.needsReminder(day))
+        assertFalse(limited.cancel(purchase.id).needsReminder(day))
+        val expense = Planned("Связь", Kind.EXPENSE,8001,wallet.id,"Прочее",day.plusDays(5).toString())
+        val gap = base.withPlan(expense)
+        assertTrue(gap.calendar(day,day.plusDays(1),day).isEmpty())
+        assertEquals(1L,gap.health(day).deficit)
+        assertTrue(gap.needsReminder(day))
+    }
 }

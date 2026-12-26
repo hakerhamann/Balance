@@ -622,4 +622,32 @@ class WorkspaceTest {
         ui.onNodeWithText("Долги").performClick()
         ui.onNodeWithText("Лавина").assertExists()
     }
+
+    @Test fun confirmNewPurchasesOnlyOnce() {
+        val today = java.time.LocalDate.now()
+        val card = Debt("Карта",100000,0,1200,1000,today.toString(),"Кредитная карта",limit=100000)
+        val period = CardCycle(today.withDayOfMonth(1).toString(),today.toString(),today.plusDays(5).toString(),50)
+        val purchase = Entry(Kind.EXPENSE,10000,"",today.toString(),"Дом",debtId=card.id)
+        val book = Book(debts=listOf(card),cycles=mapOf(card.id to period)).post(purchase)
+        val state = androidx.compose.runtime.mutableStateOf(book)
+        ui.setContent {
+            BalanceTheme("Светлая") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    state.value.Statements(card,{ state.value = it },{})
+                }
+            }
+        }
+        fun tap(name: String) = ui.onNodeWithText(name).performScrollTo().performClick()
+        tap("Проверить покупки к выписке")
+        tap("Исключить из льготы")
+        ui.onNodeWithText("Подтвердить выписку").assertDoesNotExist()
+        tap("Вернуть в льготу")
+        tap("Подтвердить выписку")
+        ui.onNodeWithText("Проверить покупки к выписке").assertDoesNotExist()
+        ui.runOnIdle {
+            assertEquals(10000L,state.value.statements.single().amount)
+            assertEquals(book.entries,state.value.entries)
+            assertEquals(book.totalDebt,state.value.totalDebt)
+        }
+    }
 }
