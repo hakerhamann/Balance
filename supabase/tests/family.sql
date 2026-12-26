@@ -108,6 +108,28 @@ begin
         raise exception 'cross-family write';
     exception when insufficient_privilege then null;
     end;
+    perform public.create_family('Другая семья');
+    reset role;
+    perform set_config('request.jwt.claim.sub',u::text,true);
+    insert into public.debts(family_id,name,owner_id,kind,original,repayment_position)
+        select f,'Карта',id,'card',0,0 from public.family_members where family_id=f and user_id=u;
+    insert into public.withdrawal_tariffs
+        select f,id,current_date,1,100,0,0,0 from public.debts where family_id=f;
+    set local role authenticated;
+    if (select count(*) from public.withdrawal_tariffs)<>1 then raise exception 'missing tariff'; end if;
+    perform set_config('request.jwt.claim.sub',stranger::text,true);
+    if exists(select from public.withdrawal_tariffs) or exists(select from public.debts where family_id=f)
+        then raise exception 'other family sees tariff'; end if;
+    reset role;
+    update public.family_members set archived_at=now() where user_id=partner;
+    set local role authenticated;
+    perform set_config('request.jwt.claim.sub',partner::text,true);
+    if exists(select from public.withdrawal_tariffs) then raise exception 'revoked read'; end if;
+    begin
+        perform public.save_book(f,gen_random_uuid(),2,'{}');
+        raise exception 'revoked write';
+    exception when insufficient_privilege then null;
+    end;
     reset role;
 end $$;
 rollback;

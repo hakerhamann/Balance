@@ -69,6 +69,10 @@ class SupabaseTest {
         assertEquals(409, problem.status)
         assertEquals("40001", problem.code)
         assertFalse(problem.toString().contains("private"))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"code":"42501","message":"revoked"}"""))
+        val denied = runCatching { service.rpc("one", "save_book", params) }.exceptionOrNull() as SupabaseException
+        assertEquals(403, denied.status)
+        assertFalse(denied.toString().contains("revoked"))
     }
 
     @Test fun realtimeJoinAndChange() = runBlocking {
