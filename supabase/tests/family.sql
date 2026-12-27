@@ -120,9 +120,20 @@ begin
     perform set_config('request.jwt.claim.sub',stranger::text,true);
     if exists(select from public.withdrawal_tariffs) or exists(select from public.debts where family_id=f)
         then raise exception 'other family sees tariff'; end if;
-    reset role;
-    update public.family_members set archived_at=now() where user_id=partner;
-    set local role authenticated;
+    begin
+        perform public.revoke_partner(f);
+        raise exception 'foreign owner revoke';
+    exception when insufficient_privilege then null;
+    end;
+    perform set_config('request.jwt.claim.sub',partner::text,true);
+    begin
+        perform public.revoke_partner(f);
+        raise exception 'editor revoke';
+    exception when insufficient_privilege then null;
+    end;
+    perform set_config('request.jwt.claim.sub',u::text,true);
+    perform public.revoke_partner(f);
+    code := public.invite_partner(f);
     perform set_config('request.jwt.claim.sub',partner::text,true);
     if exists(select from public.withdrawal_tariffs) then raise exception 'revoked read'; end if;
     begin
@@ -130,6 +141,17 @@ begin
         raise exception 'revoked write';
     exception when insufficient_privilege then null;
     end;
+    if public.current_family() is not null or exists(select from public.book_versions)
+        then raise exception 'revoked membership'; end if;
+    begin
+        perform public.read_book(f);
+        raise exception 'revoked book';
+    exception when insufficient_privilege then null;
+    end;
+    if public.join_family(code) is distinct from f then raise exception 'rejoin'; end if;
     reset role;
+    if has_function_privilege('anon','public.revoke_partner(uuid)','execute')
+       or has_function_privilege('anon','public.save_book(uuid,uuid,bigint,jsonb)','execute')
+       then raise exception 'anonymous RPC'; end if;
 end $$;
 rollback;
