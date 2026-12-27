@@ -112,6 +112,7 @@ class ReminderWorker internal constructor(
         { LocalDateTime.now() }, { (context.applicationContext as BalanceApp).local.open("personal").book })
 
     override suspend fun doWork(): Result {
+        if (BuildConfig.DEVICE_LOGIN) return Result.success()
         val app = applicationContext as BalanceApp
         return try {
             val started = now()

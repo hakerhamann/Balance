@@ -17,6 +17,7 @@ import ru.balance.domain.Book
 import ru.balance.domain.Kind
 import ru.balance.domain.expenses
 import ru.balance.domain.income
+import ru.balance.domain.personalPreview
 
 /** Синхронный кодек. Потоки и массив пароля принадлежат вызывающему коду. */
 object Backup {
@@ -144,6 +145,15 @@ object Backup {
         } finally {
             bytes.fill(0)
         }
+    }
+
+    /** Проверка личной копии на изолированном стенде. Не меняет Room и не обращается в сеть. */
+    fun previewPersonal(password: CharArray, input: InputStream, target: Document, owner: String): Book {
+        require(target.space.startsWith("cloud:"))
+        val source = decrypt("personal", password, input)
+        val candidate = source.personalPreview(target.book, target.revision, owner)
+        checkFamilySize(format.encodeToString(candidate).toByteArray().size)
+        return candidate
     }
 
     private fun validate(book: Book) = with(book) {

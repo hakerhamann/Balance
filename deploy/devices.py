@@ -1,5 +1,6 @@
-"""Подтверждение телефонов. Внешний доступ только через Caddy."""
-from contextlib import contextmanager
+"""Локальный шлюз двух телефонов. Внешний TLS завершает Caddy."""
+import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -8,12 +9,22 @@ import secrets
 import sqlite3
 import sys
 import time
+import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from contextlib import contextmanager
 from pathlib import Path
+
+from aiohttp import ClientSession, WSMsgType, web
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 ROOT = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/balance-devices"))
 ROLES = ("husband", "wife")
+KONG = "http://172.30.113.13:8000"
+RPC = ("device_profile", "device_theme", "read_book", "save_book")
+# Внешние сессии непрозрачны. JWT и refresh_token Auth не выдаются телефону.
+tickets = {}
 
 
 def digest(value):
@@ -22,12 +33,8 @@ def digest(value):
 
 @contextmanager
 def connect():
-    db = sqlite3.connect(ROOT / "devices.db", timeout=5)
-    db.executescript("""
-        create table if not exists paired(role text primary key, phone text unique not null);
-        create table if not exists requests(code text primary key, role text, phone text unique, expires integer);
-        create table if not exists sessions(token text primary key, phone text, expires integer);
-    """)
+    db = sqlite3.connect(ROOT / "devices.db", timeout=20)
+    db.row_factory = sqlite3.Row
     try:
         with db:
             yield db
@@ -35,115 +42,271 @@ def connect():
         db.close()
 
 
-def control(action, role, code=""):
-    assert role in ROLES
+def initialize():
     with connect() as db:
         db.execute("begin immediate")
-        current = db.execute("select phone from paired where role=?", (role,)).fetchone()
+        db.execute("create table if not exists paired(role text primary key, phone text unique not null)")
+        columns = {r["name"] for r in db.execute("pragma table_info(paired)")}
+        for name, kind in (("model","text"), ("bound","integer"), ("seen","integer"),
+                           ("legacy","integer default 1"), ("pub","text"), ("lease","text"), ("install","text")):
+            if name not in columns:
+                db.execute(f"alter table paired add column {name} {kind}")
+        db.execute("create unique index if not exists device_id on paired(install)")
+        db.execute("create unique index if not exists device_pub on paired(pub)")
+        for role in ROLES:
+            db.execute("update paired set lease=? where role=? and lease is null", (secrets.token_hex(16), role))
+        for table in ("sessions", "requests"):
+            if db.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone():
+                db.execute(f"delete from {table}")
+        db.execute("create table if not exists challenges(nonce text primary key, role text, expires integer)")
+        db.execute("delete from challenges")
+
+
+def control(action, role, lease=None):
+    if role not in ROLES or action not in ("status", "release"):
+        raise ValueError()
+    with connect() as db:
+        db.execute("begin immediate")
+        row = db.execute("select model,bound,seen,lease from paired where role=?", (role,)).fetchone()
         if action == "status":
-            return "paired" if current else "free"
-        if action == "release":
-            if current:
-                db.execute("delete from sessions where phone=?", current)
-            db.execute("delete from paired where role=?", (role,))
-            db.execute("delete from requests where role=?", (role,))
-            return "released"
-        if action != "approve" or current:
-            return "occupied"
-        row = db.execute("select phone from requests where role=? and code=? and expires>?",
-                         (role, code, time.time())).fetchone()
-        if not row:
-            return "expired"
-        db.execute("insert into paired values (?,?)", (role, row[0]))
-        db.execute("delete from requests where role=? or phone=?", (role, row[0]))
-        return "approved"
+            return dict(row) if row else {}
+        if not row or lease != row["lease"]:
+            raise ValueError("Статус изменился")
+        db.execute("delete from paired where role=?", (role,))
+        db.execute("delete from challenges where role=?", (role,))
+        return {}
 
 
-def login(role, token):
-    if role not in ROLES or not isinstance(token, str) or not re.fullmatch("[a-f0-9]{64}", token):
-        return 400, {}
-    phone = digest(token)
-    now = int(time.time())
+def challenge(role):
+    if role not in ROLES:
+        raise ValueError()
+    nonce = secrets.token_hex(32)
     with connect() as db:
         db.execute("begin immediate")
-        db.execute("delete from requests where expires<=?", (now,))
-        db.execute("delete from sessions where expires<=?", (now,))
-        current = db.execute("select role,phone from paired where role=? or phone=?", (role, phone)).fetchall()
-        if not current:
-            existing = db.execute("select role,code from requests where phone=?", (phone,)).fetchone()
-            if existing and existing[0] == role:
-                return 200, {"pairing": existing[1]}
-            if db.execute("select count(*) from requests").fetchone()[0] >= 100:
-                return 429, {}
-            code = str(10000000 + secrets.randbelow(90000000))
-            while db.execute("select 1 from requests where code=?", (code,)).fetchone():
-                code = str(10000000 + secrets.randbelow(90000000))
-            db.execute("delete from requests where phone=?", (phone,))
-            db.execute("insert into requests values (?,?,?,?)", (code, role, phone, now+600))
-            return 200, {"pairing": code}
-        if current != [(role, phone)]:
-            return 403, {}
-    config = json.loads((Path(os.environ["CREDENTIALS_DIRECTORY"]) / "accounts").read_text())
+        db.execute("delete from challenges where expires<=?", (time.time(),))
+        if db.execute("select count(*) from challenges").fetchone()[0] >= 128:
+            raise web.HTTPTooManyRequests()
+        db.execute("insert into challenges values(?,?,?)", (nonce, role, int(time.time())+60))
+    return {"nonce":nonce}
+
+
+def credentials():
+    return json.loads((Path(os.environ["CREDENTIALS_DIRECTORY"]) / "accounts").read_text())
+
+
+def authenticate(role):
+    config = credentials()
     user = config[role]
-    req = urllib.request.Request("http://172.30.113.13:8000/auth/v1/token?grant_type=password",
-        json.dumps({"email": user[0], "password": user[1]}).encode(),
-        {"Content-Type": "application/json", "apikey": config["key"]})
+    req = urllib.request.Request(KONG + "/auth/v1/token?grant_type=password",
+        json.dumps({"email":user[0], "password":user[1]}).encode(),
+        {"Content-Type":"application/json", "apikey":config["key"]})
     with urllib.request.urlopen(req, timeout=10) as response:
         data = json.load(response)
     if data["user"]["id"] != user[2]:
-        return 403, {}
+        raise RuntimeError()
+    req = urllib.request.Request(KONG + "/rest/v1/rpc/device_profile", b"{}",
+        {"Content-Type":"application/json","Authorization":"Bearer "+data["access_token"],"apikey":config["key"]})
+    with urllib.request.urlopen(req,timeout=6) as response:
+        if json.load(response)["role"] != role:
+            raise RuntimeError()
+    return data["access_token"], user[2], min(3600, int(data["expires_in"]))
+
+
+def login(body):
+    role, token, nonce, mode, install, pub, signature, model = (
+        body.get(k, "") for k in ("role","token","nonce","mode","install","pub","signature","model"))
+    if role not in ROLES or mode not in ("claim","resume") or not all(
+            isinstance(s,str) and re.fullmatch("[a-f0-9]{64}",s) for s in (token,nonce,install)):
+        raise ValueError()
+    if not isinstance(model,str) or not model.isprintable() or not 1 <= len(model) <= 80:
+        raise ValueError()
+    key = serialization.load_der_public_key(base64.b64decode(pub, validate=True))
+    if not isinstance(key,ec.EllipticCurvePublicKey) or not isinstance(key.curve,ec.SECP256R1):
+        raise ValueError()
+    key.verify(base64.b64decode(signature,validate=True),
+        f"balance-v2|{nonce}|{mode}|{role}|{install}|{token}".encode(), ec.ECDSA(hashes.SHA256()))
+    pub = digest(base64.b64encode(key.public_bytes(serialization.Encoding.DER,
+        serialization.PublicFormat.SubjectPublicKeyInfo)).decode())
+    phone = digest(token)
+    now = int(time.time())
+    with connect() as db:
+        # Отзыв и все операции сессии упорядочены одной блокировкой SQLite.
+        db.execute("begin immediate")
+        if not db.execute("delete from challenges where role=? and nonce=? and expires>?",
+                          (role,nonce,now)).rowcount:
+            return 403, {"code":"expired_challenge"}
+        rows = db.execute("select * from paired where role=? or phone=? or pub=? or install=?",
+                          (role,phone,pub,install)).fetchall()
+        if rows:
+            r = rows[0]
+            if (len(rows)!=1 or r["role"]!=role or r["phone"]!=phone or
+                    r["pub"] not in (None,pub) or r["install"] not in (None,install) or
+                    (mode=="resume" and r["pub"] and body.get("lease")!=r["lease"] and not (r["legacy"] and not body.get("lease")))):
+                return 403, {"code":"occupied" if mode=="claim" else "42501"}
+            lease = r["lease"]
+        elif mode == "resume":
+            return 403, {"code":"42501"}
+        else:
+            lease = secrets.token_hex(16)
+        jwt, user, ttl = authenticate(role)
+        if not rows:
+            db.execute("insert into paired(role,phone,lease,bound,legacy) values(?,?,?,?,0)",(role,phone,lease,now))
+        db.execute("update paired set model=?,seen=?,pub=?,install=? where role=?",
+                   (model,now,pub,install,role))
+        ticket = secrets.token_hex(32)
+        for k, item in list(tickets.items()):
+            if item[0] == role or item[2] <= now:
+                tickets.pop(k,None)
+        tickets[digest(ticket)] = (role,lease,now+ttl,jwt)
+        return 200, {"access_token":ticket,"refresh_token":"device","expires_in":ttl,
+                     "user":{"id":user},"lease":lease}
+
+
+def authorize(db, ticket, touch=False):
+    data = tickets.get(digest(ticket))
+    if not data or data[2] <= time.time():
+        raise web.HTTPUnauthorized()
+    role, lease, _, jwt = data
+    if not db.execute("select 1 from paired where role=? and lease=?",(role,lease)).fetchone():
+        tickets.pop(digest(ticket),None)
+        raise web.HTTPForbidden()
+    if touch:
+        db.execute("update paired set seen=? where role=?", (int(time.time()),role))
+    return jwt
+
+
+def forward(ticket, name, payload):
+    if name not in RPC:
+        raise web.HTTPForbidden()
     with connect() as db:
         db.execute("begin immediate")
-        if not db.execute("select 1 from paired where role=? and phone=?", (role, phone)).fetchone():
-            return 403, {}
-        db.execute("insert or replace into sessions values (?,?,?)",
-                   (digest(data["access_token"]), phone, now + data["expires_in"]))
-    return 200, {"access_token": data["access_token"], "refresh_token": "device",
-                 "expires_in": data["expires_in"], "user": {"id": user[2]}}
-
-
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def reply(self, status, value):
-        body = json.dumps(value).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        header = self.headers.get("Authorization", "")
-        if self.path == "/check" and header.startswith("Bearer ") and header.isascii():
-            with connect() as db:
-                if db.execute("select 1 from sessions where token=? and expires>?",
-                              (digest(header[7:]), time.time())).fetchone():
-                    return self.reply(200, {})
-            return self.reply(403, {"code":"42501"})
-        self.reply(403, {})
-
-    def do_POST(self):
+        jwt = authorize(db,ticket,True)
+        req = urllib.request.Request(KONG+"/rest/v1/rpc/"+name, payload,
+            {"Content-Type":"application/json","Authorization":"Bearer "+jwt,"apikey":credentials()["key"]})
         try:
-            self.connection.settimeout(8)
-            size = int(self.headers.get("Content-Length", 0))
-            if self.path != "/device/v1/login" or not 1 <= size <= 512:
-                return self.reply(400, {})
-            body = json.loads(self.rfile.read(size))
-            result = login(body.get("role"), body.get("token"))
-        except (ValueError, AttributeError):
-            result = 400, {}
-        except Exception:
-            result = 503, {}
-        self.reply(*result)
+            with urllib.request.urlopen(req,timeout=12) as res:
+                return res.status,res.read()
+        except urllib.error.HTTPError as error:
+            return error.code,error.read()
+
+
+def bearer(request):
+    value = request.headers.get("Authorization","")
+    if not re.fullmatch("Bearer [0-9a-f]{64}",value):
+        raise web.HTTPUnauthorized()
+    return value[7:]
+
+
+async def realtime(request):
+    ticket = bearer(request)
+    def check():
+        with connect() as db:
+            return authorize(db,ticket)
+    jwt = check()
+    client = web.WebSocketResponse(max_msg_size=8192)
+    async with ClientSession() as session:
+        async with session.ws_connect(KONG+"/realtime/v1/websocket", params={
+                "vsn":"1.0.0","apikey":credentials()["key"]}, headers={"Authorization":"Bearer "+jwt}) as upstream:
+            await client.prepare(request)
+
+            async def monitor():
+                while True:
+                    await asyncio.sleep(1)
+                    check()
+
+            async def receive():
+                joined = False
+                async for msg in client:
+                    check()
+                    if msg.type != WSMsgType.TEXT:
+                        return
+                    frame = msg.json()
+                    if frame["event"] == "phx_join" and not joined:
+                        joined = True
+                        family = frame["topic"].removeprefix("realtime:balance-")
+                        if not re.fullmatch("[0-9a-f-]{36}",family):
+                            return
+                        frame["payload"] = {"access_token":jwt,"config":{"postgres_changes":[{
+                            "event":"*","schema":"public","table":"book_versions","filter":"family_id=eq."+family}]}}
+                    elif frame["event"] != "heartbeat" or frame["topic"] != "phoenix":
+                        return
+                    await upstream.send_json(frame)
+
+            async def send():
+                async for msg in upstream:
+                    check()
+                    if msg.type != WSMsgType.TEXT:
+                        return
+                    await client.send_str(msg.data)
+
+            tasks = [asyncio.create_task(fn()) for fn in (monitor,receive,send)]
+            try:
+                await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks,return_exceptions=True)
+                await client.close()
+    return client
+
+
+@web.middleware
+async def errors(request, handler):
+    try:
+        result = await handler(request)
+    except web.HTTPException as e:
+        result = web.json_response({},status=e.status)
+    except (ValueError,TypeError,AttributeError,InvalidSignature):
+        result = web.json_response({},status=400)
+    except Exception:
+        result = web.json_response({},status=503)
+    result.headers["Cache-Control"]="no-store"
+    return result
+
+
+async def device(request):
+    now = time.monotonic()
+    hits = request.app["hits"]
+    while hits and hits[0] < now-60:
+        hits.pop(0)
+    if len(hits)>=60:
+        raise web.HTTPTooManyRequests()
+    hits.append(now)
+    raw = await asyncio.wait_for(request.read(),8)
+    if len(raw)>2048:
+        raise ValueError()
+    body = json.loads(raw)
+    if request.path.endswith("/challenge"):
+        return web.json_response(await asyncio.to_thread(challenge,body["role"]))
+    status,data = await asyncio.to_thread(login,body)
+    return web.json_response(data,status=status)
+
+
+async def rpc(request):
+    ticket = bearer(request)
+    raw = await asyncio.wait_for(request.read(),20)
+    status, data = await asyncio.to_thread(forward,ticket,request.match_info["name"],raw)
+    return web.Response(body=data,status=status,content_type="application/json")
+
+
+def application():
+    app = web.Application(middlewares=[errors],client_max_size=2*1024*1024)
+    app["hits"]=[]
+    app.router.add_post("/device/v2/challenge",device)
+    app.router.add_post("/device/v2/login",device)
+    app.router.add_post("/rest/v1/rpc/{name}",rpc)
+    app.router.add_get("/realtime/v1/websocket",realtime)
+    return app
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        print(control(*sys.argv[1:]))
+    if len(sys.argv)>1:
+        print(json.dumps(control(*sys.argv[1:])))
     else:
-        with connect():
-            pass
-        ThreadingHTTPServer(("127.0.0.1", 38679), Handler).serve_forever()
+        # Потеря реестра не должна автоматически открывать обе роли.
+        if not (ROOT / "devices.db").is_file():
+            raise SystemExit("Нет реестра устройств")
+        with connect() as db:
+            db.execute("select role,phone from paired limit 1")
+        initialize()
+        web.run_app(application(),host="127.0.0.1",port=38679,access_log=None)

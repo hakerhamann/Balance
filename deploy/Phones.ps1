@@ -1,18 +1,17 @@
 ﻿param([switch]$Check)
 $ErrorActionPreference='Stop'
-function Invoke-BalancePhone([ValidateSet('status','approve','release')]$Action,[ValidateSet('wife','husband')]$Role,[string]$Code='') {
-    if ($Action -eq 'approve' -and $Code -notmatch '^[0-9]{8}$') {return 'expired'}
+function Invoke-BalancePhone([ValidateSet('status','release')]$Action,[ValidateSet('wife','husband')]$Role,[string]$Lease='') {
+    if ($Action -eq 'release' -and $Lease -notmatch '^[a-f0-9]{32}$') {throw 'lease'}
     $lines=Get-Content "$HOME/Desktop/Доступ к VPS.txt" -Encoding UTF8
     $address=$lines[0].Trim()
     if ($address -notmatch '^[0-9.]+$' -or $lines[1].Trim() -ne 'root'){throw 'address'}
     $env:SSH_ASKPASS_REQUIRE='force'
     $env:SSH_ASKPASS="$PSScriptRoot\AskBalance.cmd"
     $env:DISPLAY=':0'
-    $response="$Action $Role $Code" | & "$env:SystemRoot\System32\OpenSSH\ssh.exe" -T -o StrictHostKeyChecking=yes -o NumberOfPasswordPrompts=1 -o ConnectTimeout=10 "root@$address" 'cd /opt/balance-https && python3 -c ''import devices,sys; print(devices.control(*sys.stdin.readline().split()))''' 2>&1
-    if($LASTEXITCODE -or "$response" -notmatch '^(free|paired|released|approved|expired|occupied)$'){throw 'ssh'}
-    return "$response"
+    $response="$Action $Role $Lease" | & "$env:SystemRoot\System32\OpenSSH\ssh.exe" -T -o StrictHostKeyChecking=yes -o NumberOfPasswordPrompts=1 -o ConnectTimeout=10 "root@$address" 'cd /opt/balance-https && python3 -c ''import devices,sys,json; print(json.dumps(devices.control(*sys.stdin.readline().split())))''' 2>&1
+    if($LASTEXITCODE){throw 'ssh'}
+    return ("$response" | ConvertFrom-Json)
 }
-if($Check){return}
 Add-Type -AssemblyName PresentationFramework
 [xml]$layout=@"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Баланс · Телефоны" Width="470" SizeToContent="Height" WindowStartupLocation="CenterScreen" ResizeMode="NoResize" FontSize="16" Background="#F4F7FB">
@@ -20,31 +19,44 @@ Add-Type -AssemblyName PresentationFramework
 <TextBlock Text="Доступ к семейной книге" FontWeight="SemiBold" FontSize="23" Margin="0,0,0,16"/>
 <ComboBox Name="Role" Padding="8" SelectedIndex="0"><ComboBoxItem>Жена</ComboBoxItem><ComboBoxItem>Муж</ComboBoxItem></ComboBox>
 <TextBlock Name="Info" TextWrapping="Wrap" Margin="0,12" Foreground="#155760"/>
-<TextBlock TextWrapping="Wrap" Text="Нажмите свою роль на телефоне. Введите сюда код с его экрана в течение 10 минут."/>
-<TextBox Name="Code" MaxLength="8" Padding="8" FontSize="22" Margin="0,12"/>
-<Button Name="Approve" Content="Подтвердить телефон" Padding="8" Background="#145B56" Foreground="White"/>
 <Button Name="Release" Content="Отвязать телефон" Padding="8" Margin="0,10" Foreground="#9C2626"/>
 <Button Name="Refresh" Content="Обновить статус" Padding="6"/>
 </StackPanel></Window>
 "@
 $window=[Windows.Markup.XamlReader]::Load([Xml.XmlNodeReader]::new($layout))
-foreach($id in 'Role','Info','Code','Approve','Release','Refresh'){Set-Variable -Name "ui$id" -Value $window.FindName($id)}
+foreach($id in 'Role','Info','Release','Refresh'){
+    $element=$window.FindName($id)
+    if(!$element){throw 'layout'}
+    Set-Variable -Name "ui$id" -Value $element
+}
+if($Check){return}
+function Format-BalanceDate($seconds) {
+    if(!$seconds){return 'нет сведений'}
+    return [DateTimeOffset]::FromUnixTimeSeconds([long]$seconds).ToLocalTime().ToString('dd.MM.yyyy HH:mm')
+}
 function Update-BalancePhone($action) {
     $role=@('wife','husband')[$uiRole.SelectedIndex]
     $label=$uiRole.SelectedItem.Content
-    if($action -eq 'release' -and [Windows.MessageBox]::Show("Отвязать телефон «$label»? Доступ к серверу прекратится. Книга сохранится. Локальные данные останутся на устройстве.",'Баланс','YesNo','Warning','No') -ne 'Yes'){return}
-    $uiRelease.IsEnabled=$uiApprove.IsEnabled=$false
+    if($action -eq 'release'){
+        $warning="Отвязать телефон «$label»? Состояние очереди неизвестно. По возможности дождитесь синхронизации и проверьте, что очередь пуста. Неотправленные изменения останутся только на старом телефоне. Без сети он сохранит доступ к копии до проверки связи. Книга на сервере сохранится."
+        if([Windows.MessageBox]::Show($warning,'Баланс','YesNo','Warning','No') -ne 'Yes'){return}
+    }
+    $uiRelease.IsEnabled=$false
     try {
-        $result=Invoke-BalancePhone $action $role $uiCode.Text.Trim()
-        $uiCode.Clear()
-        $uiInfo.Text=@{free='Роль свободна.';paired='Телефон привязан.';approved="Готово. Снова нажмите «$label» на телефоне.";released='Телефон отвязан. Роль свободна.';expired='Проверьте роль и код. Если прошло 10 минут, запросите новый код.';occupied='Роль занята.'}[$result]
-        $uiRelease.IsEnabled=$result -in 'paired','approved','occupied'
-        $uiApprove.IsEnabled=!$uiRelease.IsEnabled
-    } catch {$uiInfo.Text='Не удалось проверить сервер. Проверьте сеть и файл доступа. При предупреждении SSH о смене ключа остановитесь.'}
+        if($action -eq 'release'){$null=Invoke-BalancePhone release $role $uiRelease.Tag}
+        $uiRelease.Tag=$null
+        $result=Invoke-BalancePhone status $role
+        if($null -eq $result -or ($result.PSObject.Properties.Name -and !$result.lease)){throw 'status'}
+        if(!$result.lease){$uiInfo.Text='Свободна';return}
+        if($result.lease -cnotmatch '^[a-f0-9]{32}$'){throw 'lease'}
+        $model=if($result.model){$result.model}else{'нет сведений'}
+        $uiInfo.Text="Занята`nМодель · $model`nПривязка · $(Format-BalanceDate $result.bound)`nПоследняя активность · $(Format-BalanceDate $result.seen)"
+        $uiRelease.Tag=$result.lease
+        $uiRelease.IsEnabled=$true
+    } catch {$uiInfo.Text='Не удалось проверить сервер или статус изменился. Обновите статус. При смене ключа SSH остановитесь.'}
 }
-$uiRole.Add_SelectionChanged({$uiCode.Clear();Update-BalancePhone status})
+$uiRole.Add_SelectionChanged({Update-BalancePhone status})
 $uiRefresh.Add_Click({Update-BalancePhone status})
-$uiApprove.Add_Click({Update-BalancePhone approve})
 $uiRelease.Add_Click({Update-BalancePhone release})
 $window.Add_ContentRendered({Update-BalancePhone status})
 $null=$window.ShowDialog()

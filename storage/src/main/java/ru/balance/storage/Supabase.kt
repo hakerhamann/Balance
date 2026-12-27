@@ -25,7 +25,8 @@ data class Session(
     val accessToken: String,
     val refreshToken: String,
     val userId: String,
-    val expiresAt: Long
+    val expiresAt: Long,
+    val lease: String? = null
 ) {
     override fun toString() = "Session(скрыто)"
 }
@@ -112,16 +113,13 @@ class Supabase internal constructor(
             })
         }
 
-    internal suspend fun device(role: String, token: String): Session {
-        val data = post("device/v1/login", buildJsonObject {
-            put("role", role)
-            put("token", token)
-        }) as? JsonObject ?: malformed()
-        data.string("pairing")?.let {
-            if (!it.matches(Regex("[0-9]{8}"))) malformed()
-            throw PairingRequired(it)
-        }
-        return data.session()
+    internal suspend fun device(role: String, proof: (String) -> JsonObject): Session {
+        val nonce = post("device/v2/challenge", buildJsonObject { put("role",role) })
+            .jsonObject.string("nonce") ?: malformed()
+        val data = post("device/v2/login", proof(nonce)).jsonObject
+        val lease = data.string("lease") ?: malformed()
+        if (!lease.matches(Regex("[a-f0-9]{32}"))) malformed()
+        return data.session().copy(lease = lease)
     }
 
     suspend fun login(email: String, password: String): Session =
@@ -236,5 +234,3 @@ class Supabase internal constructor(
         }
     }.conflate()
 }
-
-class PairingRequired(val pairing: String) : IOException("Подтвердите телефон")

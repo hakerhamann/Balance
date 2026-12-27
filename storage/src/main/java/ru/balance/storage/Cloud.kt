@@ -9,17 +9,21 @@ import kotlinx.coroutines.sync.*
 import kotlinx.serialization.*
 import kotlinx.serialization.json.*
 import ru.balance.domain.Book
+import ru.balance.domain.familyNames
 import java.io.File
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 
 @Serializable
-private data class Binding(val url: String, val session: Session, val family: String? = null, val slot: Int = 1, val synced: Long = 0, val role: String = "") {
-    val space get() = "cloud:$url:${session.userId}:$family"
+private data class Binding(val url: String, val session: Session, val family: String? = null, val slot: Int = 1, val synced: Long = 0, val role: String = "",
+    val epoch: String = "", val pendingTheme: String? = null) {
+    val prefix get() = "cloud:$url:${session.userId}:$family"
+    val space get() = prefix + epoch
+    val names get() = if ((role == "husband") == (slot == 1)) listOf("Муж","Жена") else listOf("Жена","Муж")
 }
 
-class Cloud(private val context: Context, private val local: Local, private val url: String, private val key: String) {
+class Cloud(private val context: Context, private val local: Local, private val url: String, private val key: String, val privateMode: Boolean = false) {
     private val lock = Mutex()
     private val db = local.db
     private val journal = db.journal()
@@ -30,7 +34,8 @@ class Cloud(private val context: Context, private val local: Local, private val 
     private var api: Supabase? = null
     private val updates = MutableStateFlow<Document?>(null)
     val document = updates.asStateFlow()
-    private val status = MutableStateFlow("Подключение…")
+    private val status = MutableStateFlow(if (privateMode) "Для первого входа нужен интернет" else "Подключение…")
+    val role get() = binding?.role.orEmpty()
     val message = status.asStateFlow()
     private val active = MutableStateFlow(false)
     val signedIn = active.asStateFlow()
@@ -63,7 +68,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
     private suspend fun restore() {
         if (url.isBlank() || binding != null || !file.baseFile.exists()) return
         val b = codec.decodeFromString<Binding>(vault.unseal(file.readFully(), "session-v1").decodeToString())
-        if (b.url != url) return
+        if (b.url != url || privateMode != b.role.isNotEmpty()) return
         api = Supabase(url, key)
         binding = b
         active.value = true
@@ -71,25 +76,70 @@ class Cloud(private val context: Context, private val local: Local, private val 
 
     suspend fun resume() = withContext(Dispatchers.IO) {
         lock.withLock {
+            if (privateMode) updates.value = null
             restore()
-            if (binding != null) enter()
+            if (binding != null) {
+                if (privateMode) verifyAndEnter() else enter()
+            }
         }
     }
 
+    private suspend fun renew() {
+        val old = account
+        val fresh = if (privateMode) server.device(old.role) { nonce ->
+            DeviceProof(context).request(nonce,old.role,deviceToken(),old.session.lease,false)
+        } else server.refresh(old.session.refreshToken)
+        check(fresh.userId == old.session.userId)
+        if (privateMode && old.session.lease != null && old.session.lease != fresh.lease)
+            throw SupabaseException(403,"42501")
+        persist(old.copy(session = fresh))
+    }
+
     private suspend fun token(): String {
-        if (account.session.expiresAt < Instant.now().epochSecond + 90) {
-            val fresh = try {
-                if (account.role.isEmpty()) server.refresh(account.session.refreshToken)
-                else server.device(account.role, deviceToken())
-            } catch (_: PairingRequired) { throw SupabaseException(403,"42501") }
-            catch (e: SupabaseException) {
-                if (e.status in listOf(400,401)) throw SupabaseException(401, "session_expired")
-                throw e
-            }
-            check(fresh.userId == account.session.userId)
-            persist(account.copy(session = fresh))
-        }
+        if (account.session.expiresAt < Instant.now().epochSecond + 90 ||
+            (privateMode && account.session.lease == null)) renew()
         return account.session.accessToken
+    }
+
+    private suspend fun verifyAndEnter() {
+        val prior = account
+        try {
+            val profile = rpc("device_profile").jsonObject
+            val family = UUID.fromString(profile.getValue("family").jsonPrimitive.content).toString()
+            val seat = profile.getValue("slot").jsonPrimitive.int
+            check(seat in 1..2 && profile.getValue("role").jsonPrimitive.content == prior.role)
+            check(prior.family == null || family == prior.family)
+            val theme = profile["theme"]?.jsonPrimitive?.contentOrNull
+            val pendingTheme = prior.pendingTheme ?: when {
+                theme != null -> null
+                prior.epoch.isEmpty() -> local.theme.first()
+                else -> "Системная"
+            }
+            persist(account.copy(family = family, slot = seat, pendingTheme = pendingTheme))
+            local.setTheme(checkNotNull(pendingTheme ?: theme))
+            enter()
+        } catch (e: SupabaseException) {
+            if (e.status in listOf(401,403) && e.code != "expired_challenge") {
+                if (binding != null) disconnect("Телефон отвязан")
+            } else {
+                if (prior.synced > 0 && prior.family != null && cached(prior.space) != null) enter()
+                status.value = "Сервер недоступен. Повторите подключение"
+            }
+        } catch (e: IOException) {
+            // До первого успешного чтения серверной книги доступа без сети нет.
+            if (binding != null && prior.family != null && prior.synced > 0 && cached(prior.space) != null)
+                enter()
+            status.value = "Нет сети. Повторите подключение"
+        }
+    }
+
+    suspend fun changeTheme(value: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            check(privateMode && updates.value?.space == account.space)
+            persist(account.copy(pendingTheme = value))
+            local.setTheme(value)
+            SyncWorker.schedule(context, account.space)
+        }
     }
 
     private fun deviceToken(): String {
@@ -111,20 +161,23 @@ class Cloud(private val context: Context, private val local: Local, private val 
 
     suspend fun signInDevice(role: String) = withContext(Dispatchers.IO) {
         lock.withLock {
-            check(binding == null)
+            check(privateMode && binding == null)
             require(role in listOf("husband","wife"))
+            status.value = "Для первого входа нужен интернет"
             val client = Supabase(url,key)
-            val session = client.device(role,deviceToken())
+            val session = client.device(role) { nonce ->
+                DeviceProof(context).request(nonce,role,deviceToken(),null,true)
+            }
             api = client
-            persist(Binding(url,session,role=role))
-            enter()
+            persist(Binding(url,session,role=role,epoch = ":device:" + session.lease))
+            verifyAndEnter()
         }
     }
 
     suspend fun authenticate(email: String, password: String, mode: String) =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                check(binding == null)
+                check(!privateMode && binding == null)
                 require(!key.startsWith("sb_secret_"))
                 val client = Supabase(url, key)
                 val session = when (mode) {
@@ -140,12 +193,25 @@ class Cloud(private val context: Context, private val local: Local, private val 
             }
         }
 
-    private suspend fun rpc(name: String, args: JsonObjectBuilder.() -> Unit = {}) =
-        server.rpc(token(), name, buildJsonObject(args))
+    private suspend fun rpc(name: String, args: JsonObjectBuilder.() -> Unit = {}): JsonElement {
+        val body = buildJsonObject(args)
+        try {
+            return try { server.rpc(token(), name, body) }
+            catch (e: SupabaseException) {
+                if (!privateMode || e.status != 401) throw e
+                renew()
+                server.rpc(account.session.accessToken, name, body)
+            }
+        } catch (e: SupabaseException) {
+            if (privateMode && e.status in listOf(401,403) && e.code != "expired_challenge")
+                disconnect("Телефон отвязан")
+            throw e
+        }
+    }
 
     suspend fun connect(value: String, join: Boolean) = withContext(Dispatchers.IO) {
         lock.withLock {
-            check(account.family == null)
+            check(!privateMode && account.family == null)
             val id = if (join) rpc("join_family") { put("code", value) }
                 else rpc("create_family") { put("label", value) }
             persist(account.copy(family = id.jsonPrimitive.content))
@@ -154,7 +220,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
     }
 
     suspend fun invite() = withContext(Dispatchers.IO) {
-        lock.withLock { rpc("invite_partner") { put("f", account.family) }.jsonPrimitive.content }
+        lock.withLock { check(!privateMode); rpc("invite_partner") { put("f", account.family) }.jsonPrimitive.content }
     }
 
     private fun decode(space: String, revision: Long, bytes: ByteArray): Book =
@@ -185,33 +251,36 @@ class Cloud(private val context: Context, private val local: Local, private val 
             persist(account.copy(family = id))
         }
         val space = account.space
-        val doc = cached(space)
+        val doc = cached(space)?.let { if (privateMode) it.copy(book = it.book.familyNames(account.names)) else it }
         queued.value = db.pages().pending(space)
         other.value = cached("$space:conflict")
         conflict.value = other.value != null
         last.value = account.synced
-        if (doc != null) updates.value = doc
+        if (doc != null && (!privateMode || account.synced > 0)) updates.value = doc
         status.value = if (conflict.value) "Есть конфликт" else "Проверка обновлений…"
         SyncWorker.schedule(context, space)
-        if (doc == null) syncLocked(space)
+        if (doc == null || privateMode && account.synced == 0L) syncLocked(space)
     }
 
     private suspend fun remote(): Document {
         val data = rpc("read_book") { put("f", account.family) }.jsonObject
         val seat = data.getValue("slot").jsonPrimitive.int
+        if (privateMode) check(seat == account.slot)
         if (seat != account.slot) persist(account.copy(slot = seat))
         val version = data.getValue("version").jsonPrimitive.long
         val raw = data.getValue("book")
+        if (raw is JsonNull) check(version == 0L && (db.pages().revision(account.space) ?: 0L) == 0L)
         val book = if (raw is JsonNull) Book(members = listOf("Владелец", "Участник"))
             else codec.decodeFromJsonElement<Book>(raw)
         require(book.categories.isNotEmpty() && book.members.size == 2)
-        return Document(account.space, version, book.checked())
+        return Document(account.space, version, (if (privateMode) book.familyNames(account.names) else book).checked())
     }
 
     private suspend fun pull() {
         val doc = remote()
         db.withTransaction {
             check(db.pages().pending(doc.space) == 0)
+            check(doc.revision >= (db.pages().revision(doc.space) ?: 0L))
             store(doc)
         }
         updates.value = doc
@@ -244,7 +313,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
 
     suspend fun revoke() = withContext(Dispatchers.IO) {
         lock.withLock {
-            check(account.slot == 1 && account.family != null)
+            check(!privateMode && account.slot == 1 && account.family != null)
             rpc("revoke_partner") { put("f", account.family) }
             Unit
         }
@@ -279,6 +348,10 @@ class Cloud(private val context: Context, private val local: Local, private val 
 
     private suspend fun syncLocked(space: String): Boolean {
         try {
+            if (privateMode) account.pendingTheme?.let { theme ->
+                rpc("device_theme") { put("value",theme) }
+                persist(account.copy(pendingTheme=null))
+            }
             val ok = Synchronize(journal, replica).flush(space)
             if (!ok) {
                 val copy = remote().copy(space = "$space:conflict")
@@ -294,7 +367,9 @@ class Cloud(private val context: Context, private val local: Local, private val 
             }
             return ok
         } catch (e: SupabaseException) {
+            if (binding == null) return false
             when {
+                e.code == "expired_challenge" -> throw e
                 e.status == 401 || e.code == "session_expired" -> disconnect("Нужен вход")
                 e.code == "42501" || e.status == 403 -> disconnect("Доступ отозван")
                 e.status >= 500 || e.status == 429 -> {
@@ -305,7 +380,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
             }
             return false
         } catch (e: IOException) {
-            status.value = "Нет сети"
+            status.value = "Нет сети. Повторите подключение"
             throw e
         } catch (e: FamilyLimit) {
             status.value = e.message.orEmpty()
@@ -319,6 +394,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
         lock.withLock {
             restore()
             if (binding?.family == null || binding?.space != space) return@withLock true
+            if (privateMode && account.synced == 0L) return@withLock true
             syncLocked(space)
         }
     }
@@ -381,9 +457,26 @@ class Cloud(private val context: Context, private val local: Local, private val 
         }
     }
 
-    private fun disconnect(reason: String) {
+    suspend fun detachedBackup(): Book? = withContext(Dispatchers.IO) {
+        lock.withLock {
+            check(privateMode && updates.value?.space == account.space)
+            db.pages().newest(account.prefix + ":detached:")?.let { cached(it)?.book }
+        }
+    }
+
+    private suspend fun disconnect(reason: String) {
+        val prior = binding
+        updates.value = null
         file.delete()
         binding = null
+        if (privateMode && prior?.family != null) {
+            // У старой очереди остаётся прежнее пространство. Новая привязка получит новый lease.
+            runCatching {
+                if (db.pages().pending(prior.space)>0) cached(prior.space)?.let {
+                    store(it.copy(space = prior.prefix + ":detached:" + System.currentTimeMillis()))
+                }
+            }
+        }
         api = null
         updates.value = null
         other.value = null
@@ -396,6 +489,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
 
     suspend fun logout() = withContext(Dispatchers.IO) {
         lock.withLock {
+            check(!privateMode)
             try { server.logout(token()) } catch (_: IOException) { /* локальный выход без сети */ }
             disconnect("Нужен вход")
         }

@@ -411,7 +411,7 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
             } else if (page == "plan") repaymentPlan(go, save, model)
             else calculator(id)
         }
-        "calendar", "forecast", "planned", "addPlan" -> Planning(route, save, go, back, space in listOf("personal", "demo"))
+        "calendar", "forecast", "planned", "addPlan" -> Planning(route, save, go, back, BuildConfig.DEVICE_LOGIN || space in listOf("personal", "demo"))
         "alerts" -> {
             val current = active.during(now)
             val list = remember(this) {

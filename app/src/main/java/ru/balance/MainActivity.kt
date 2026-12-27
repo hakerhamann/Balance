@@ -35,7 +35,7 @@ import ru.balance.storage.*
 
 class BalanceApp : Application(), SyncProvider {
     val local by lazy { Local(this) }
-    override val cloud by lazy { Cloud(this, local, BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_PUBLISHABLE_KEY) }
+    override val cloud by lazy { Cloud(this, local, BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_PUBLISHABLE_KEY, BuildConfig.DEVICE_LOGIN) }
 }
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
@@ -43,12 +43,28 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     private val files by viewModels<BookFiles>()
     private lateinit var prompt: DevicePrompt
 
+    private var checking by mutableStateOf(BuildConfig.DEVICE_LOGIN)
+    private var checkJob: Job? = null
+
     override fun onStart() {
         gate.start()
         super.onStart()
+        if (BuildConfig.DEVICE_LOGIN) {
+            checking = true
+            checkJob = lifecycleScope.launch {
+                try { vm.cloud.resume() }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { vm.notice("Не удалось восстановить доступ. Повторите подключение.") }
+                if (isActive) checking = false
+            }
+        }
     }
 
     override fun onStop() {
+        if (BuildConfig.DEVICE_LOGIN) {
+            checking = true
+            checkJob?.cancel()
+        }
         if (!isChangingConfigurations) gate.stop()
         super.onStop()
     }
@@ -56,24 +72,30 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     private val vm by viewModels<BalanceModel>()
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
+        if (!BuildConfig.DEVICE_LOGIN && intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null && intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
+        if (!BuildConfig.DEVICE_LOGIN && savedInstanceState == null && intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         prompt = DevicePrompt(this, gate)
         setContent {
             val picker = rememberFilePicker(files)
             val screens = rememberSaveableStateHolder()
-            if (gate.locked) {
+            val family by vm.cloud.document.collectAsState()
+            if (BuildConfig.DEVICE_LOGIN && (checking || family == null)) {
+                val state by vm.state.collectAsStateWithLifecycle()
+                BalanceTheme("Системная") {
+                    Surface(Modifier.fillMaxSize()) { DeviceLogin(vm, checking || state.busy) }
+                }
+            } else if (gate.locked) {
                 BalanceTheme("Системная") {
                     Surface(Modifier.fillMaxSize()) { LockedScreen(gate, prompt::request) }
                 }
             } else {
                 CompositionLocalProvider(LocalGate provides (gate to prompt::request), LocalPick provides picker) {
-                    screens.SaveableStateProvider("unlocked") { Contents() }
+                    screens.SaveableStateProvider(if (BuildConfig.DEVICE_LOGIN) family?.space ?: "locked" else "unlocked") { Contents() }
                 }
             }
         }
@@ -92,9 +114,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 }
             }
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                val family by vm.cloud.document.collectAsStateWithLifecycle()
-                val doc = state.doc ?: family
-                val transferring = files.mode != null
+                val family by vm.cloud.document.collectAsState()
+                val doc = if (BuildConfig.DEVICE_LOGIN) family else state.doc ?: family
+                val transferring = !BuildConfig.DEVICE_LOGIN && files.mode != null
                 DisposableEffect(doc?.space, transferring) {
                     if (doc?.space == "demo" && !transferring) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     onDispose { window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
@@ -106,7 +128,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     text = { Text(state.notice) }, confirmButton = { TextButton(vm::dismiss) { Text("Понятно") } })
                 val navigation = key(doc?.space, vm.generation) { rememberSaveableStateHolder() }
                 if (transferring) TransferScreen(files, doc, vm)
-                else if (doc == null) Welcome(vm, state.busy)
+                else if (doc == null) { if (!BuildConfig.DEVICE_LOGIN) Welcome(vm, state.busy) }
                 else navigation.SaveableStateProvider("workspace") { Workspace(doc, vm, theme) }
                 if (state.busy) Box(Modifier.fillMaxSize().clickable(enabled = true) {}, Alignment.Center) {
                     CircularProgressIndicator()
@@ -146,7 +168,8 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
     val theme = local.theme
     init {
         val space = handle.get<String>("space")
-        if (space != null) open(space) else network { cloud.resume() }
+        if (!cloud.privateMode) { if (space != null) open(space) else network { cloud.resume() } }
+        else handle.remove<String>("space")
     }
 
     var showReminders by mutableStateOf(false)
@@ -156,7 +179,7 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
     suspend fun previous(space: String) = local.previousBook(space)
 
     fun fileOperation(action: suspend () -> Unit) {
-        if (mutable.value.busy) return
+        if (cloud.privateMode || mutable.value.busy) return
         mutable.update { it.copy(busy = true) }
         viewModelScope.launch {
             try { action() }
@@ -184,8 +207,11 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
             catch (e: Exception) {
                 val reason = when (e) {
                     is ru.balance.storage.FamilyLimit -> e.message.orEmpty()
-                    is SupabaseException -> "Проверьте данные для входа, приглашение и права доступа."
-                    is java.io.IOException -> "Нет сети или сервер временно недоступен."
+                    is SupabaseException -> if (cloud.privateMode) {
+                        if (e.code == "occupied") "Эта роль уже используется на другом телефоне"
+                        else "Проверьте подключение и повторите попытку."
+                    } else "Проверьте данные для входа, приглашение и права доступа."
+                    is java.io.IOException -> "Нет сети или сервер временно недоступен. Повторите попытку."
                     is IllegalStateException -> "Версия изменилась или остались неотправленные записи. Проверьте синхронизацию."
                     else -> "Проверьте введённые данные и доступ к серверу."
                 }
@@ -207,12 +233,15 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
             catch (_: Exception) { mutable.value = ScreenState(failed = true) }
         }
     }
-    fun open(space: String) = runChange { repository.open(space) }
+    fun open(space: String) { if (!cloud.privateMode) runChange { repository.open(space) } }
     fun save(doc: Document, book: Book) {
         if (doc.shared) network { cloud.save(doc, book) }
-        else runChange { repository.save(doc, book) }
+        else if (!cloud.privateMode) runChange { repository.save(doc, book) }
     }
-    fun changeTheme(value: String) = runChange { local.setTheme(value); mutable.value.doc }
+    fun changeTheme(value: String) {
+        if (cloud.privateMode) network { cloud.changeTheme(value) }
+        else runChange { local.setTheme(value); mutable.value.doc }
+    }
     fun leave() {
         if (!mutable.value.busy) {
             handle.remove<String>("space")

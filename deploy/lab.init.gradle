@@ -1,0 +1,5 @@
+allprojects { project ->
+ project.pluginManager.withPlugin("com.android.application") {
+   project.androidComponents.finalizeDsl { dsl -> dsl.buildTypes.debug.applicationIdSuffix = ".lab132" }
+ }
+}

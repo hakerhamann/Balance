@@ -31,6 +31,7 @@ fun Avatar(initials: String, click: () -> Unit) {
 
 @Composable
 fun Welcome(vm: BalanceModel, busy: Boolean) {
+    if (vm.cloud.privateMode) { DeviceLogin(vm,busy); return }
     var page by rememberSaveable { mutableStateOf("Баланс") }
     val signed by vm.cloud.signedIn.collectAsStateWithLifecycle()
     val status by vm.cloud.message.collectAsStateWithLifecycle()
@@ -43,8 +44,7 @@ fun Welcome(vm: BalanceModel, busy: Boolean) {
         Text(if (signed) "Мы вместе" else page, style = MaterialTheme.typography.headlineLarge)
         if (status in listOf("Нужен вход", "Доступ отозван", "Телефон отвязан") || signed) Text(status)
         if (start) {
-            if (BuildConfig.DEVICE_LOGIN) DeviceLogin(vm, busy)
-            else Text("Семейный бюджет, счета и план погашения долгов")
+            Text("Семейный бюджет, счета и план погашения долгов")
             Panel {
                 Title("Знакомство с приложением")
                 Text("Попробуйте вести бюджет на примере семьи. Все изменения останутся в отдельной демоверсии.")
@@ -55,10 +55,7 @@ fun Welcome(vm: BalanceModel, busy: Boolean) {
                 Text("Записи хранятся на этом устройстве. Для переноса заранее создайте копию с паролем.")
                 Action("Открыть локально") { if (!busy) vm.open("personal") }
             }
-            if (!BuildConfig.DEVICE_LOGIN) Link("Профиль и доступ") { page = "Профиль и доступ" }
-        } else if (!signed && BuildConfig.DEVICE_LOGIN) {
-            DeviceLogin(vm,busy)
-            Link("К выбору режима") { page = "Баланс" }
+            Link("Профиль и доступ") { page = "Профиль и доступ" }
         } else if (signed) {
             var name by remember { mutableStateOf("") }
             var code by remember { mutableStateOf("") }
@@ -102,27 +99,33 @@ fun Welcome(vm: BalanceModel, busy: Boolean) {
 }
 
 @Composable
-private fun DeviceLogin(vm: BalanceModel, busy: Boolean) {
-    var feedback by remember { mutableStateOf("") }
-    Panel {
-        Title("Войти в семейную книгу")
-        listOf("husband" to "Муж","wife" to "Жена").forEach { (role,label) ->
-            Button(onClick = {
-                feedback = ""
-                vm.network {
-                    try {
-                        vm.cloud.signInDevice(role)
-                    } catch (e: ru.balance.storage.PairingRequired) {
-                        feedback = "Код привязки · ${e.pairing}\nНа ПК откройте «Телефоны», выберите «$label» и введите код в течение 10 минут. Затем ещё раз нажмите «$label»."
-                    } catch (e: ru.balance.storage.SupabaseException) {
-                        if (e.status != 403) throw e
-                        feedback = "Эта роль или телефон уже заняты. Для переноса откройте «Телефоны» на ПК и отвяжите прежнее устройство."
-                    }
-                }
-            }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(label) }
+internal fun DeviceLogin(vm: BalanceModel, busy: Boolean) {
+    val signed by vm.cloud.signedIn.collectAsStateWithLifecycle()
+    val status by vm.cloud.message.collectAsStateWithLifecycle()
+    val state by vm.state.collectAsStateWithLifecycle()
+    val message = if (status == "Телефон отвязан" || status == "Доступ отозван") status
+        else state.notice.ifEmpty { status }
+    RoleSelection(busy, signed, message) { role ->
+        vm.dismiss()
+        vm.network {
+            if (role == null) vm.cloud.resume() else vm.cloud.signInDevice(role)
         }
-        if (feedback.isNotBlank()) Text(feedback)
-        else Text("Подтверждение на ПК требуется только при первой привязке.")
+    }
+}
+
+@Composable
+internal fun RoleSelection(busy: Boolean, restoring: Boolean, message: String, choose: (String?) -> Unit) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Баланс", style = MaterialTheme.typography.headlineLarge)
+        Title("Выберите, кто вы")
+        listOf("husband" to "Муж","wife" to "Жена").forEach { (role,label) ->
+            Button(onClick = { choose(role) }, enabled = !busy && !restoring,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) { Text(label) }
+        }
+        Text(if (busy) "Подключение…" else message)
+        if (!busy && restoring) Link("Повторить подключение") { choose(null) }
     }
 }
 
@@ -138,24 +141,28 @@ private fun SharedFamily(vm: BalanceModel) {
     var invitation by remember { mutableStateOf("") }
     var backup by remember { mutableStateOf<Book?>(null) }
     Panel {
-        Title(if (vm.cloud.slot == 1) "Владелец" else "Участник")
+        Title(if (vm.cloud.privateMode) current?.book?.members?.getOrNull(vm.cloud.slot-1).orEmpty() else if (vm.cloud.slot == 1) "Владелец" else "Участник")
         Text(status)
         Text("Ожидают отправки · $count")
         Text(if (time == 0L) "Подтверждений ещё нет" else
             "Последняя синхронизация · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(time)))
-        if (vm.cloud.slot == 1) {
-            Link("Отозвать доступ второго участника") { confirm = true }
-            if (confirm) AlertDialog(onDismissRequest = { confirm = false },
-                text = { Text("Отозвать доступ и отменить приглашение? На отключённом устройстве книга останется доступна до проверки связи.") },
-                confirmButton = { TextButton({
-                    confirm = false
-                    vm.network { vm.cloud.revoke(); invitation = ""; vm.notice("Доступ отозван") }
-                }) { Text("Отозвать") } },
-                dismissButton = { TextButton({ confirm = false }) { Text("Назад") } })
+        if (!vm.cloud.privateMode) {
+            if (vm.cloud.slot == 1) {
+                Link("Отозвать доступ второго участника") { confirm = true }
+                if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+                    text = { Text("Отозвать доступ и отменить приглашение? На отключённом устройстве книга останется доступна до проверки связи.") },
+                    confirmButton = { TextButton({
+                        confirm = false
+                        vm.network { vm.cloud.revoke(); invitation = ""; vm.notice("Доступ отозван") }
+                    }) { Text("Отозвать") } },
+                    dismissButton = { TextButton({ confirm = false }) { Text("Назад") } })
+            }
+            Text("Код действует 24 часа и подходит для одного подключения. Повторный выпуск отменяет старый код.")
+            if (vm.cloud.slot == 1) Link("Пригласить участника") { vm.network { invitation = vm.cloud.invite() } }
+            if (invitation.isNotEmpty()) SelectionContainer { Text(invitation) }
+        } else {
+            Caption("Перед отвязкой телефона дождитесь отправки всех изменений.")
         }
-        Text("Код действует 24 часа и подходит для одного подключения. Повторный выпуск отменяет старый код.")
-        if (vm.cloud.slot == 1) Link("Пригласить участника") { vm.network { invitation = vm.cloud.invite() } }
-        if (invitation.isNotEmpty()) SelectionContainer { Text(invitation) }
         Link("Проверить обновления") { vm.network { vm.cloud.document.value?.let { vm.cloud.flush(it.space) } } }
     }
     Panel {
@@ -190,11 +197,27 @@ private fun SharedFamily(vm: BalanceModel) {
             backup = vm.cloud.backup()
             if (backup == null) vm.notice("Архив пуст")
         } }
+        if (vm.cloud.privateMode) Link("Проверить архив прежней привязки") { vm.network {
+            backup = vm.cloud.detachedBackup()
+            if (backup == null) vm.notice("Архив пуст")
+        } }
         backup?.let { b ->
-            Title("Архив · последние 50 операций")
+            Title("Архив · только просмотр")
             b.accounts.forEach { Text(it.name + " · " + money(b.balance(it))) }
             b.debts.forEach { Text(it.name + " · " + money(b.remaining(it))) }
-            b.entries.takeLast(50).forEach { Text(it.date + " · " + it.category + " · " + money(it.amount) + if (it.cancelled) " · отменено" else "") }
+            var page by remember(b) { mutableIntStateOf(0) }
+            val live = remember(current) { current?.book?.entries?.associateBy { it.id }.orEmpty() }
+            b.entries.asReversed().asSequence().drop(page * 50).take(50).forEach { e ->
+                Text(e.date + " · " + e.category + " · " + money(e.amount) + if (e.cancelled) " · отменено" else "")
+                val match = when (live[e.id]) {
+                    null -> "Нет в текущей книге"
+                    e -> "Уже в книге"
+                    else -> "Есть отличия"
+                }
+                Caption("$match · ${e.id}")
+            }
+            if (page > 0) Link("К более новым") { page-- }
+            if ((page + 1) * 50 < b.entries.size) Link("К более ранним") { page++ }
         }
     }
 }
@@ -226,13 +249,13 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
             Panel {
                 Item(Icons.Outlined.Settings,"Настройки") { go("settings") }
                 Item(Icons.Outlined.CalendarMonth,"Календарь платежей") { go("calendar") }
-                if (!doc.shared) Item(Icons.Outlined.Repeat,"Плановые операции") { go("planned") }
+                if (!doc.shared || vm.cloud.privateMode) Item(Icons.Outlined.Repeat,"Плановые операции") { go("planned") }
                 Item(Icons.AutoMirrored.Outlined.TrendingDown,"План погашения") { go("plan") }
                 Item(Icons.Outlined.Calculate,"Калькулятор") { go("calculator") }
                 Item(Icons.Outlined.Notifications,"Уведомления") { go("alerts") }
 
             }
-            if (doc.shared) Link("Выйти из аккаунта") { vm.network { vm.cloud.logout() } } else Link("Сменить режим") { vm.leave() }
+            if (!vm.cloud.privateMode) if (doc.shared) Link("Выйти из аккаунта") { vm.network { vm.cloud.logout() } } else Link("Сменить режим") { vm.leave() }
         }
         "settings" -> Panel {
             Item(Icons.Outlined.Person,"Профиль и доступ") { go("profile") }
@@ -241,7 +264,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
             Item(Icons.Outlined.Flag,"Финансовые цели") { go("goals") }
             Item(Icons.Outlined.Tune,"Параметры планирования") { go("budget") }
             Item(Icons.Outlined.Notifications,"Уведомления") { go("alerts") }
-            Item(Icons.Outlined.Save,"Экспорт и резервная копия") { go("export") }
+            if (!doc.shared) Item(Icons.Outlined.Save,"Экспорт и резервная копия") { go("export") }
             Item(Icons.Outlined.Palette,"Оформление") { go("appearance") }
             Item(Icons.Outlined.Lock,"Безопасность") { go("security") }
             Item(Icons.Outlined.Info,"О приложении") { go("about") }
@@ -255,7 +278,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
             }
         }
         "start" -> Panel {
-            Title("Настройка локального бюджета")
+            Title(if (doc.shared) "Семейный бюджет" else "Настройка локального бюджета")
             Text("Сначала укажите остатки собственных денег, затем добавьте долги отдельно.")
             Action("Добавить счёт") { go("account") }
             Link("Добавить долг") { go("addDebt") }
@@ -289,8 +312,13 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "profile" -> if (doc.shared) Panel {
             Title("Семейная книга · версия ${doc.revision}")
-            Text("Неотправленные изменения останутся на этом устройстве до повторного входа в ту же семью.")
-            Action("Выйти из аккаунта") { vm.network { vm.cloud.logout() } }
+            if (vm.cloud.privateMode) {
+                Title(book.members[vm.cloud.slot-1])
+                Caption("Сменить телефон можно в программе «Телефоны» на ПК. Сначала дождитесь синхронизации.")
+            } else {
+                Text("Неотправленные изменения останутся на этом устройстве до повторного входа в ту же семью.")
+                Action("Выйти из аккаунта") { vm.network { vm.cloud.logout() } }
+            }
         } else Panel {
             Title(if (demo) "Демонстрационное пространство" else "Локальное пространство")
             Text("Версия данных · ${doc.revision}")
@@ -298,7 +326,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
             Action("К выбору режима и входу") { vm.leave() }
         }
         "security" -> SecurityOptions()
-        "export" -> ExportOptions(doc)
-        "about" -> Panel { Title("Баланс · 1.3.1"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
+        "export" -> if (!doc.shared) ExportOptions(doc)
+        "about" -> Panel { Title("Баланс · 1.3.2"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
     }
 }

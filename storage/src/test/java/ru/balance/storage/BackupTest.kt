@@ -23,6 +23,23 @@ class BackupTest {
     private fun restore(data: ByteArray, space: String = "personal", key: CharArray = password) =
         Backup.decrypt(space, key, data.inputStream())
 
+    @Test fun personalPreviewOnlyIntoEmptyHousehold() {
+        val account = Account("Кошелёк", 12500L)
+        val entry = Entry(Kind.EXPENSE,111L,account.id,member="Я")
+        val source = Book(accounts=listOf(account),entries=listOf(entry))
+        val target = Document("cloud:test",0L,Book(members=listOf("Жена","Муж")))
+        val bytes = encode(source)
+        val result = Backup.previewPersonal(password,bytes.inputStream(),target,"Муж")
+        assertEquals(12389L,result.balance(account))
+        assertEquals(entry.copy(member="Муж"),result.entries.single())
+        assertThrows(IllegalArgumentException::class.java) {
+            Backup.previewPersonal(password,bytes.inputStream(),target.copy(revision=1,book=result),"Муж")
+        }
+        assertThrows(Exception::class.java) {
+            Backup.previewPersonal(password,encode(source,"demo").inputStream(),target,"Жена")
+        }
+    }
+
     @Test fun acceptsOriginalVersionWithoutPlanningFields() {
         val json = """{"accounts":[],"debts":[],"entries":[],"goals":[],"limits":{},"incomePlan":2500,"members":["Я"],"categories":["Дом"]}"""
         for (version in listOf("BAL1", "BAL2", "BAL3", "BAL4", "BAL5", "BAL6", "BAL7", "BAL8")) {

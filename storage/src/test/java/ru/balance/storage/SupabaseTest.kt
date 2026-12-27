@@ -26,6 +26,21 @@ class SupabaseTest {
         }
     }
 
+    @Test fun privateResume() = runBlocking {
+        val lease = "b".repeat(32)
+        server.enqueue(MockResponse().setBody("""{"nonce":"test"}"""))
+        server.enqueue(MockResponse().setBody(session.dropLast(1) + ""","lease":"$lease"}"""))
+        val value = service.device("wife") { nonce ->
+            assertEquals("test",nonce)
+            buildJsonObject { put("mode","resume") }
+        }
+        assertEquals(lease,value.lease)
+        assertEquals("/device/v2/challenge",server.takeRequest().path)
+        val login = server.takeRequest()
+        assertEquals("/device/v2/login",login.path)
+        assertEquals("""{"mode":"resume"}""",login.body.readUtf8())
+    }
+
     @Test fun authLifecycle() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"id":"a"}"""))
         assertNull(service.register("me@example.org", "pwd"))
