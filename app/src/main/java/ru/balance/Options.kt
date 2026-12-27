@@ -33,6 +33,7 @@ fun Avatar(initials: String, click: () -> Unit) {
 fun Welcome(vm: BalanceModel, busy: Boolean) {
     var page by rememberSaveable { mutableStateOf("Баланс") }
     val signed by vm.cloud.signedIn.collectAsStateWithLifecycle()
+    val status by vm.cloud.message.collectAsStateWithLifecycle()
     val start = page == "Баланс" && !signed
     BackHandler(!start && !signed) { page = "Баланс" }
     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -40,6 +41,7 @@ fun Welcome(vm: BalanceModel, busy: Boolean) {
         Spacer(Modifier.height(44.dp))
         Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
         Text(if (signed) "Мы вместе" else page, style = MaterialTheme.typography.headlineLarge)
+        if (status in listOf("Нужен вход", "Доступ отозван") || signed) Text(status)
         if (start) {
             Text("Семейный бюджет, счета и план погашения долгов")
             Panel {
@@ -77,22 +79,18 @@ fun Welcome(vm: BalanceModel, busy: Boolean) {
         } else {
             var email by remember { mutableStateOf("") }
             var password by remember { mutableStateOf("") }
-            var mode by remember { mutableStateOf("Вход") }
-            val recovery = mode == "Восстановление"
             Panel {
-                Title(mode)
+                Title("Вход в семейную книгу")
+                Text("Доступ только для двух заранее созданных аккаунтов.")
                 OutlinedTextField(email, { email = it.trim() }, singleLine = true, label = { Text("Электронная почта") })
-                if (!recovery) OutlinedTextField(password, { password = it }, singleLine = true,
+                OutlinedTextField(password, { password = it }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(), label = { Text("Пароль") })
-                val valid = android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches() && (recovery || password.length >= 6)
+                val valid = android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches() && password.length >= 6
                 Button({
                     val secret = password
                     password = ""
-                    vm.network { vm.notice(vm.cloud.authenticate(email, secret, mode)) }
-                }, enabled = valid && !busy) { Text(if (recovery) "Запросить письмо" else mode) }
-                listOf("Вход","Регистрация","Восстановление").filterNot { it == mode }.forEach { label ->
-                    Link(label) { mode = label }
-                }
+                    vm.network { vm.notice(vm.cloud.authenticate(email, secret, "Вход")) }
+                }, enabled = valid && !busy) { Text("Вход") }
             }
             Link("К выбору режима") { page = "Баланс" }
         }
@@ -102,10 +100,30 @@ fun Welcome(vm: BalanceModel, busy: Boolean) {
 @Composable
 private fun SharedFamily(vm: BalanceModel) {
     val conflict by vm.cloud.conflicting.collectAsStateWithLifecycle()
+    val other by vm.cloud.alternative.collectAsStateWithLifecycle()
+    val current by vm.cloud.document.collectAsStateWithLifecycle()
+    val count by vm.cloud.pending.collectAsStateWithLifecycle()
+    val time by vm.cloud.lastSync.collectAsStateWithLifecycle()
+    val status by vm.cloud.message.collectAsStateWithLifecycle()
+    var confirm by remember { mutableStateOf(false) }
     var invitation by remember { mutableStateOf("") }
     var backup by remember { mutableStateOf<Book?>(null) }
     Panel {
-        Title("Семейное пространство")
+        Title(if (vm.cloud.slot == 1) "Владелец" else "Участник")
+        Text(status)
+        Text("Ожидают отправки · $count")
+        Text(if (time == 0L) "Подтверждений ещё нет" else
+            "Последняя синхронизация · " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(time)))
+        if (vm.cloud.slot == 1) {
+            Link("Отозвать доступ второго участника") { confirm = true }
+            if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+                text = { Text("Отозвать доступ и отменить приглашение? На отключённом устройстве книга останется доступна до проверки связи.") },
+                confirmButton = { TextButton({
+                    confirm = false
+                    vm.network { vm.cloud.revoke(); invitation = ""; vm.notice("Доступ отозван") }
+                }) { Text("Отозвать") } },
+                dismissButton = { TextButton({ confirm = false }) { Text("Назад") } })
+        }
         Text("Код действует 24 часа и подходит для одного подключения. Повторный выпуск отменяет старый код.")
         if (vm.cloud.slot == 1) Link("Пригласить участника") { vm.network { invitation = vm.cloud.invite() } }
         if (invitation.isNotEmpty()) SelectionContainer { Text(invitation) }
@@ -114,18 +132,40 @@ private fun SharedFamily(vm: BalanceModel) {
     Panel {
         if (conflict) {
             Title("Одновременное изменение")
-            Text("Отправка остановлена. Можно сохранить локальную копию и открыть серверную версию. Перенесите недостающие записи вручную.")
-            Action("Архивировать и открыть серверную книгу") { vm.network { vm.cloud.archiveConflict() } }
+            val local = current?.book
+            val remote = other
+            if (local != null && remote != null) {
+                val server = remote.book
+                Text("Выберите книгу целиком. Вторая версия останется в зашифрованном архиве.")
+                Text("На устройстве · ${local.entries.size} операций · ${money(local.cash)}")
+                Text("Сервер · версия ${remote.revision} · ${server.entries.size} операций · ${money(server.cash)}")
+                val a = remember(local) { local.entries.associateBy { it.id } }
+                val b = remember(server) { server.entries.associateBy { it.id } }
+                val changes = remember(a,b) { (a.keys + b.keys).filter { a[it] != b[it] } }
+                Text("Различающихся операций · ${changes.size}")
+                changes.take(20).forEach { id ->
+                    fun line(entry: ru.balance.domain.Entry?) = entry?.let {
+                        it.date + " · " + it.category + " · " + money(it.amount) + if (it.cancelled) " · отменено" else ""
+                    } ?: "нет записи"
+                    Text("Устройство · " + line(a[id]) + "\nСервер · " + line(b[id]))
+                }
+                if (local.accounts != server.accounts) Text("Есть различия в счетах")
+                if (local.debts != server.debts) Text("Есть различия в долгах")
+                if (local.copy(entries = server.entries, accounts = server.accounts, debts = server.debts) != server)
+                    Text("Различаются другие настройки или данные книги")
+                Action("Оставить серверную книгу") { vm.network { vm.cloud.resolve(remote, false) } }
+                Action("Заменить серверную книгу локальной") { vm.network { vm.cloud.resolve(remote, true) } }
+            }
         }
         Link("Посмотреть архив конфликта") { vm.network {
             backup = vm.cloud.backup()
             if (backup == null) vm.notice("Архив пуст")
         } }
         backup?.let { b ->
-            Title("Архив · только чтение")
+            Title("Архив · последние 50 операций")
             b.accounts.forEach { Text(it.name + " · " + money(b.balance(it))) }
             b.debts.forEach { Text(it.name + " · " + money(b.remaining(it))) }
-            b.entries.forEach { Text(it.date + " · " + it.category + " · " + money(it.amount) + if (it.cancelled) " · отменено" else "") }
+            b.entries.takeLast(50).forEach { Text(it.date + " · " + it.category + " · " + money(it.amount) + if (it.cancelled) " · отменено" else "") }
         }
     }
 }
@@ -220,7 +260,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "profile" -> if (doc.shared) Panel {
             Title("Семейная книга · версия ${doc.revision}")
-            Text("Перед выходом дождитесь отправки всех операций.")
+            Text("Неотправленные изменения останутся на этом устройстве до повторного входа в ту же семью.")
             Action("Выйти из аккаунта") { vm.network { vm.cloud.logout() } }
         } else Panel {
             Title(if (demo) "Демонстрационное пространство" else "Локальное пространство")
@@ -230,6 +270,6 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "security" -> SecurityOptions()
         "export" -> ExportOptions(doc)
-        "about" -> Panel { Title("Баланс · 1.2"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
+        "about" -> Panel { Title("Баланс · 1.3"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
     }
 }

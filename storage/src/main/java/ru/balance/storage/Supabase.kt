@@ -161,6 +161,8 @@ class Supabase internal constructor(
         val target = url("realtime/v1/websocket").newBuilder()
             .addQueryParameter("vsn", "1.0.0").addQueryParameter("apikey", key).build()
         val pending = AtomicReference<String?>("1")
+        var joined = false
+        var subscribed = false
         fun disconnected() {
             close(IOException("Соединение с каналом обновлений потеряно"))
         }
@@ -183,11 +185,19 @@ class Supabase internal constructor(
                             val response = body["response"] as? JsonObject
                             val filters = response?.get("postgres_changes") as? JsonArray
                             if (filters.isNullOrEmpty()) return disconnected()
-                            trySend(Unit)
+                            joined = true
+                            if (subscribed) trySend(Unit)
                         }
                     }
                     "postgres_changes" -> if (msg.string("topic") == topic) trySend(Unit)
-                    "system" -> if (body.string("status") == "error") disconnected()
+                    "system" -> {
+                        if (body.string("status") == "error") return disconnected()
+                        if (msg.string("topic") == topic && body.string("extension") == "postgres_changes" &&
+                            body.string("status") == "ok") {
+                            subscribed = true
+                            if (joined) trySend(Unit)
+                        }
+                    }
                     "phx_error", "phx_close" -> disconnected()
                 }
             }
@@ -200,7 +210,7 @@ class Supabase internal constructor(
             while (true) {
                 delay(25_000)
                 val ref = (counter++).toString()
-                if (!pending.compareAndSet(null, ref) ||
+                if (!subscribed || !pending.compareAndSet(null, ref) ||
                     !socket.send(frame("phoenix", "heartbeat", ref, JsonObject(emptyMap())))
                 ) {
                     disconnected()

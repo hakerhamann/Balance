@@ -15,7 +15,7 @@ import java.time.Instant
 import java.util.UUID
 
 @Serializable
-private data class Binding(val url: String, val session: Session, val family: String? = null, val slot: Int = 1) {
+private data class Binding(val url: String, val session: Session, val family: String? = null, val slot: Int = 1, val synced: Long = 0) {
     val space get() = "cloud:$url:${session.userId}:$family"
 }
 
@@ -36,6 +36,12 @@ class Cloud(private val context: Context, private val local: Local, private val 
     val signedIn = active.asStateFlow()
     private val conflict = MutableStateFlow(false)
     val conflicting = conflict.asStateFlow()
+    private val queued = MutableStateFlow(0)
+    val pending = queued.asStateFlow()
+    private val last = MutableStateFlow(0L)
+    val lastSync = last.asStateFlow()
+    private val other = MutableStateFlow<Document?>(null)
+    val alternative = other.asStateFlow()
     val slot get() = binding?.slot ?: 1
     private val account get() = checkNotNull(binding)
     private val server get() = checkNotNull(api)
@@ -72,7 +78,11 @@ class Cloud(private val context: Context, private val local: Local, private val 
 
     private suspend fun token(): String {
         if (account.session.expiresAt < Instant.now().epochSecond + 90) {
-            val fresh = server.refresh(account.session.refreshToken)
+            val fresh = try { server.refresh(account.session.refreshToken) }
+            catch (e: SupabaseException) {
+                if (e.status in listOf(400,401,403)) throw SupabaseException(401, "session_expired")
+                throw e
+            }
             check(fresh.userId == account.session.userId)
             persist(account.copy(session = fresh))
         }
@@ -118,22 +128,36 @@ class Cloud(private val context: Context, private val local: Local, private val 
     private fun decode(space: String, revision: Long, bytes: ByteArray): Book =
         codec.decodeFromString(vault.unseal(bytes, "$space:$revision").decodeToString())
 
-    private fun snapshot(doc: Document) = Snapshot(doc.space, doc.revision,
-        vault.seal(codec.encodeToString(doc.book).toByteArray(), "${doc.space}:${doc.revision}"))
+    private suspend fun cached(space: String): Document? =
+        db.unpack(space, vault)?.let { (revision, bytes) ->
+            Document(space, revision, codec.decodeFromString<Book>(bytes.decodeToString()))
+        }
+
+    private suspend fun store(doc: Document) {
+        db.replacePages(vault.pack(doc.space, doc.revision, codec.encodeToString(doc.book).toByteArray()))
+    }
 
     private suspend fun enter() {
         if (account.family == null) {
-            val id = rpc("current_family").jsonPrimitive.contentOrNull ?: return
+            val id = rpc("current_family").jsonPrimitive.contentOrNull ?: run {
+                status.value = "Создайте семью или примите приглашение"
+                return
+            }
             persist(account.copy(family = id))
         }
-        val cached = journal.read(account.space)
-        if (cached == null) pull()
-        else updates.value = Document(cached.space, cached.revision, decode(cached.space, cached.revision, cached.payload))
-        status.value = "Проверка обновлений…"
-        SyncWorker.schedule(context, account.space)
+        val space = account.space
+        val doc = cached(space)
+        queued.value = db.pages().pending(space)
+        other.value = cached("$space:conflict")
+        conflict.value = other.value != null
+        last.value = account.synced
+        if (doc != null) updates.value = doc
+        status.value = if (conflict.value) "Есть конфликт" else "Проверка обновлений…"
+        SyncWorker.schedule(context, space)
+        if (doc == null) syncLocked(space)
     }
 
-    private suspend fun pull() {
+    private suspend fun remote(): Document {
         val data = rpc("read_book") { put("f", account.family) }.jsonObject
         val seat = data.getValue("slot").jsonPrimitive.int
         if (seat != account.slot) persist(account.copy(slot = seat))
@@ -141,24 +165,49 @@ class Cloud(private val context: Context, private val local: Local, private val 
         val raw = data.getValue("book")
         val book = if (raw is JsonNull) Book(members = listOf("Владелец", "Участник"))
             else codec.decodeFromJsonElement<Book>(raw)
-        if (book.categories.isEmpty() || book.members.size != 2) throw IOException("Формат книги не поддерживается")
-        val doc = Document(account.space, version, book)
+        require(book.categories.isNotEmpty() && book.members.size == 2)
+        return Document(account.space, version, book.checked())
+    }
+
+    private suspend fun pull() {
+        val doc = remote()
         db.withTransaction {
-            check(journal.first(doc.space) == null)
-            journal.write(snapshot(doc))
+            check(db.pages().pending(doc.space) == 0)
+            store(doc)
         }
         updates.value = doc
+    }
+
+    private suspend fun commit(previous: Document, next: Book): Document {
+        val doc = previous.copy(revision = previous.revision + 1, book = next.checked())
+        val bytes = codec.encodeToString(doc.book).toByteArray()
+        checkFamilySize(bytes.size)
+        val rows = vault.pack(doc.space, doc.revision, bytes)
+        val payload = vault.seal(bytes, "${doc.space}:${doc.revision}")
+        db.withTransaction {
+            if (db.pages().pending(doc.space) >= 100) throw FamilyLimit("В очереди 100 изменений. Дождитесь отправки. Новое изменение не сохранено.")
+            db.replacePages(rows, previous.revision)
+            journal.enqueue(Pending(UUID.randomUUID().toString(), doc.space, previous.revision, payload))
+        }
+        return doc
     }
 
     suspend fun save(previous: Document, next: Book) = withContext(Dispatchers.IO) {
         lock.withLock {
             check(previous == updates.value && previous.space == account.space && !conflict.value)
-            val doc = previous.copy(revision = previous.revision + 1, book = next)
-            val row = snapshot(doc)
-            journal.commit(row, Pending(UUID.randomUUID().toString(), row.space, previous.revision, row.payload))
+            val doc = commit(previous, next)
             updates.value = doc
-            status.value = "В очереди на отправку"
+            queued.value = db.pages().pending(doc.space)
+            status.value = "Ожидают отправки · ${queued.value}"
             SyncWorker.schedule(context, doc.space)
+        }
+    }
+
+    suspend fun revoke() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            check(account.slot == 1 && account.family != null)
+            rpc("revoke_partner") { put("f", account.family) }
+            Unit
         }
     }
 
@@ -171,6 +220,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
             emitAll(changes)
         }
         override suspend fun push(change: Pending): Receipt {
+            checkFamilySize(change.payload.size - 28)
             val book = decode(change.space, change.base + 1, change.payload)
             return try {
                 val result = rpc("save_book") {
@@ -188,72 +238,135 @@ class Cloud(private val context: Context, private val local: Local, private val 
         override suspend fun pullAndMerge(space: String) = pull()
     }
 
+    private suspend fun syncLocked(space: String): Boolean {
+        try {
+            val ok = Synchronize(journal, replica).flush(space)
+            if (!ok) {
+                val copy = remote().copy(space = "$space:conflict")
+                store(copy)
+                other.value = copy
+                conflict.value = true
+                status.value = "Есть конфликт"
+            } else {
+                val now = System.currentTimeMillis()
+                persist(account.copy(synced = now))
+                last.value = now
+                status.value = "Синхронизировано"
+            }
+            return ok
+        } catch (e: SupabaseException) {
+            when {
+                e.status == 401 || e.code == "session_expired" -> disconnect("Нужен вход")
+                e.code == "42501" || e.status == 403 -> disconnect("Доступ отозван")
+                e.status >= 500 || e.status == 429 -> {
+                    status.value = "Сервер временно недоступен"
+                    throw e
+                }
+                else -> status.value = "Сервер отклонил запрос"
+            }
+            return false
+        } catch (e: IOException) {
+            status.value = "Нет сети"
+            throw e
+        } catch (e: FamilyLimit) {
+            status.value = e.message.orEmpty()
+            return false
+        } finally {
+            if (binding?.space == space) queued.value = db.pages().pending(space)
+        }
+    }
+
     suspend fun flush(space: String): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
             restore()
-            if (binding?.space != space) return@withLock true
-            try {
-                val ok = Synchronize(journal, replica).flush(space)
-                conflict.value = !ok
-                status.value = if (ok) "Синхронизировано" else "Конфликт · откройте «Мы вместе»"
-                ok
-            } catch (e: IOException) {
-                status.value = if (e is SupabaseException) "Ошибка доступа к серверу" else "Нет связи · повторим позже"
-                throw e
-            }
+            if (binding?.family == null || binding?.space != space) return@withLock true
+            syncLocked(space)
         }
     }
 
     suspend fun listen(space: String) = withContext(Dispatchers.IO) {
-        while (isActive) {
+        while (isActive && updates.value?.space == space) {
             try {
                 flush(space)
-                withTimeoutOrNull(240_000) {
+                if (updates.value?.space != space) break
+                withTimeoutOrNull(60_000) {
                     replica.invalidations(space).collect { flush(space) }
                 }
-            } catch (e: IOException) {
-                status.value = "Нет связи · повторим позже"
+            } catch (_: IOException) {
+                if (updates.value?.space == space && status.value == "Синхронизировано")
+                    status.value = "Нет сети"
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                status.value = "Проверьте версию приложения и данные"
+                if (updates.value?.space == space) status.value = "Проверьте версию приложения и данные"
             }
             delay(5000)
         }
     }
 
-    // Сохраняем обе версии при явном разрешении конфликта.
-    suspend fun archiveConflict() = withContext(Dispatchers.IO) {
+    // Подтверждение относится к конкретной показанной паре, включая версию сервера.
+    suspend fun resolve(shown: Document, keepLocal: Boolean) = withContext(Dispatchers.IO) {
         lock.withLock {
-            check(conflict.value)
-            val doc = checkNotNull(updates.value)
-            val backup = doc.copy(space = doc.space + ":backup:" + System.currentTimeMillis())
-            db.withTransaction {
-                journal.write(snapshot(backup))
-                journal.clearQueue(doc.space)
-                journal.remove(doc.space)
+            val localDoc = checkNotNull(updates.value)
+            check(conflict.value && other.value == shown && localDoc.space == account.space)
+            val fresh = remote()
+            if (fresh.copy(space = shown.space) != shown) {
+                val replacement = fresh.copy(space = shown.space)
+                store(replacement)
+                other.value = replacement
+                error("Версия изменилась")
             }
+            val space = fresh.space
+            val result = db.withTransaction {
+                val archive = if (keepLocal) fresh else localDoc
+                store(archive.copy(space = "$space:backup:${System.currentTimeMillis()}"))
+                journal.clearQueue(space)
+                store(fresh)
+                db.pages().clear("pages|${shown.space}|")
+                journal.remove(shown.space)
+                if (keepLocal) commit(fresh, localDoc.book) else fresh
+            }
+            other.value = null
             conflict.value = false
-            updates.value = null
-            enter()
+            updates.value = result
+            queued.value = db.pages().pending(space)
+            status.value = if (keepLocal) "Ожидают отправки · 1" else "Проверка обновлений…"
+            SyncWorker.schedule(context, space)
         }
     }
 
     suspend fun backup(): Book? = withContext(Dispatchers.IO) {
-        lock.withLock { journal.latestBackup(account.space + ":backup:")?.let { decode(it.space, it.revision, it.payload) } }
+        lock.withLock {
+            check(updates.value?.space == account.space)
+            db.pages().newest(account.space + ":backup:")?.let { cached(it)?.book }
+        }
+    }
+
+    private fun disconnect(reason: String) {
+        file.delete()
+        binding = null
+        api = null
+        updates.value = null
+        other.value = null
+        conflict.value = false
+        queued.value = 0
+        last.value = 0
+        status.value = reason
+        active.value = false
     }
 
     suspend fun logout() = withContext(Dispatchers.IO) {
         lock.withLock {
-            check(journal.first(account.space) == null)
-            try { server.logout(token()) } catch (_: IOException) { /* локальный выход доступен без сети */ }
-            journal.remove(account.space)
-            file.delete()
-            binding = null
-            api = null
-            active.value = false
-            updates.value = null
-            conflict.value = false
+            try { server.logout(token()) } catch (_: IOException) { /* локальный выход без сети */ }
+            disconnect("Нужен вход")
         }
     }
+}
+
+class FamilyLimit(message: String) : IllegalArgumentException(message)
+
+internal fun checkFamilySize(bytes: Int) {
+    if (bytes > 768 * 1024) throw FamilyLimit(
+        "Семейная книга превышает 768 КиБ. Новое изменение не сохранено. Предыдущие записи сохранены."
+    )
 }

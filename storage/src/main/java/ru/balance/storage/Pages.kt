@@ -10,6 +10,12 @@ private const val MAX = 64 * 1024 * 1024
 
 @Dao
 internal interface Pages {
+    @Query("SELECT count(*) FROM Pending WHERE space=:space")
+    suspend fun pending(space: String): Int
+
+    @Query("SELECT space FROM Snapshot WHERE substr(space,1,length(:prefix))=:prefix ORDER BY space DESC LIMIT 1")
+    suspend fun newest(prefix: String): String?
+
     @Query("SELECT revision FROM Snapshot WHERE space=:space")
     suspend fun revision(space: String): Long?
 

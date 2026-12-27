@@ -16,7 +16,8 @@ class QueueTest {
         override suspend fun read(space: String) = row?.takeIf { it.space == space }
         override suspend fun write(row: Snapshot) { this.row = row }
         override suspend fun enqueue(item: Pending) { outbox.add(item) }
-        override suspend fun first(space: String) = outbox.firstOrNull { it.space == space }
+        override suspend fun chunk(id: String, start: Int) = byteArrayOf()
+        override suspend fun head(space: String) = outbox.firstOrNull { it.space == space }
         override suspend fun ack(item: Pending) { outbox.remove(item) }
     }
     private val db = Memory()

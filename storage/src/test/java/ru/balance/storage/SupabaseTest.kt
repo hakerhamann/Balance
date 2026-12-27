@@ -91,9 +91,11 @@ class SupabaseTest {
         }))
         withTimeout(8000) {
             val signals = Channel<Unit>(Channel.UNLIMITED)
-            val job = launch { service.changes("one", family).collect { signals.send(Unit) } }
-            signals.receive()
+            val job = launch(kotlinx.coroutines.Dispatchers.IO) { service.changes("one", family).collect { signals.send(Unit) } }
             val (socket, join) = joined.poll(1, TimeUnit.SECONDS)!!
+            assertTrue(signals.tryReceive().isFailure)
+            socket.send("""{"event":"system","topic":"realtime:balance-$family","payload":{"status":"ok","extension":"postgres_changes"}}""")
+            signals.receive()
             val body = join.getValue("payload").jsonObject
             assertEquals(JsonPrimitive("one"), body["access_token"])
             val filter = body.getValue("config").jsonObject.getValue("postgres_changes").jsonArray.single().jsonObject

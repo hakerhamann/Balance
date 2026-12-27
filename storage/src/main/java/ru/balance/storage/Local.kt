@@ -30,8 +30,24 @@ abstract class Journal {
     abstract suspend fun write(row: Snapshot)
     @Insert
     abstract suspend fun enqueue(item: Pending)
-    @Query("SELECT * FROM Pending WHERE space=:space ORDER BY base LIMIT 1")
-    abstract suspend fun first(space: String): Pending?
+    @Query("SELECT operation,space,base,substr(payload,1,262144) AS payload FROM Pending WHERE space=:space ORDER BY base LIMIT 1")
+    internal abstract suspend fun head(space: String): Pending?
+
+    @Query("SELECT substr(payload,:start,262144) FROM Pending WHERE operation=:id")
+    internal abstract suspend fun chunk(id: String, start: Int): ByteArray
+
+    @Transaction
+    open suspend fun first(space: String): Pending? {
+        val item = head(space) ?: return null
+        if (item.payload.size < 262144) return item
+        val out = java.io.ByteArrayOutputStream()
+        var bytes = item.payload
+        while (bytes.isNotEmpty()) {
+            out.write(bytes)
+            bytes = chunk(item.operation, out.size() + 1)
+        }
+        return item.copy(payload = out.toByteArray())
+    }
     @Delete
     abstract suspend fun ack(item: Pending)
 

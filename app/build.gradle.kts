@@ -1,3 +1,4 @@
+import java.security.cert.CertificateFactory
 import java.util.Base64
 import java.net.URI
 
@@ -24,7 +25,38 @@ if (endpoint.isNotEmpty()) {
         (anon && publicKey.matches(Regex("[A-Za-z0-9_.-]+")))) { "Разрешён только публичный ключ Supabase" }
 }
 
+// Дополнительный каталог содержит только публичный корневой сертификат конкретного VPS.
+val ca = configuration("BALANCE_CA")
+val trust = layout.buildDirectory.dir("generated/privateTrust/res")
+val prepareTrust by tasks.registering {
+    inputs.property("host", endpoint)
+    if (ca.isNotEmpty()) inputs.file(file(ca))
+    outputs.dir(trust)
+    doLast {
+        val dir = trust.get().asFile
+        val raw = dir.resolve("raw/balance_ca.crt")
+        val xml = dir.resolve("xml/balance_network.xml")
+        xml.parentFile.mkdirs()
+        val policy = if (ca.isNotEmpty()) {
+            require(endpoint.isNotBlank())
+            val cert = file(ca).inputStream().use {
+                CertificateFactory.getInstance("X.509").generateCertificate(it)
+            }
+            raw.parentFile.mkdirs()
+            raw.writeBytes(cert.encoded)
+            """<domain-config cleartextTrafficPermitted="false"><domain>${URI(endpoint).host}</domain>
+                <trust-anchors><certificates src="@raw/balance_ca"/></trust-anchors></domain-config>"""
+        } else {
+            raw.delete()
+            ""
+        }
+        xml.writeText("""<network-security-config><base-config cleartextTrafficPermitted="false"/>$policy</network-security-config>""")
+    }
+}
+tasks.named("preBuild") { dependsOn(prepareTrust) }
+
 android {
+    sourceSets["main"].res.srcDir(trust)
     namespace = "ru.balance"
     compileSdk = 35
     defaultConfig {
@@ -34,11 +66,19 @@ android {
         applicationId = "ru.balance"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.2"
+        versionCode = 13
+        versionName = "1.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
+        getByName("release") {
+            if (providers.gradleProperty("balancePrivate").orNull == "true") {
+                require(endpoint.isNotBlank() && ca.isNotBlank())
+                applicationIdSuffix = ".dev"
+                resValue("string", "app_label", "Баланс DEV")
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
         getByName("debug") {
             if (providers.gradleProperty("balanceDev").orNull == "true") {
                 applicationIdSuffix = ".dev"

@@ -183,8 +183,9 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 val reason = when (e) {
-                    is SupabaseException -> "Проверьте данные, права и миграции сервера (код ${e.status})."
-                    is java.io.IOException -> "Сервер недоступен. Проверьте адрес и соединение."
+                    is ru.balance.storage.FamilyLimit -> e.message.orEmpty()
+                    is SupabaseException -> "Проверьте данные для входа, приглашение и права доступа."
+                    is java.io.IOException -> "Нет сети или сервер временно недоступен."
                     is IllegalStateException -> "Версия изменилась или остались неотправленные записи. Проверьте синхронизацию."
                     else -> "Проверьте введённые данные и доступ к серверу."
                 }
