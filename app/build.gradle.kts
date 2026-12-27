@@ -44,7 +44,7 @@ val prepareTrust by tasks.registering {
             }
             raw.parentFile.mkdirs()
             raw.writeBytes(cert.encoded)
-            """<domain-config cleartextTrafficPermitted="false"><domain>${URI(endpoint).host}</domain>
+            """<domain-config cleartextTrafficPermitted="false"><domain includeSubdomains="false">${URI(endpoint).host}</domain>
                 <trust-anchors><certificates src="@raw/balance_ca"/></trust-anchors></domain-config>"""
         } else {
             raw.delete()

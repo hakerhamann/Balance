@@ -95,6 +95,42 @@ class FamilyDeviceTest {
                         check(cloud.backup() == remote.book)
                         check(cloud.document.value!!.book == doc.book)
                     }
+                    "finance" -> {
+                        check(cloud.flush(doc.space))
+                        val fresh = cloud.document.value!!
+                        val day = "2026-12-01"
+                        val loan = Debt("Кредит",10000,10000,1200,1000,day,id="qa-loan")
+                        val card = Debt("Карта",10000,0,1200,1000,day,"Кредитная карта",limit=10000,id="qa-card")
+                        val book = fresh.book.copy(accounts=fresh.book.accounts + Account("Тест 2",id="second"),
+                            debts=listOf(loan,card)).withOrder(listOf(card.id,loan.id))
+                            .post(Entry(Kind.TRANSFER,500,"qa-wallet",day,toId="second"))
+                            .post(Entry(Kind.PAYMENT,1000,"qa-wallet",day,debtId=loan.id,interest=100))
+                            .post(Entry(Kind.EXPENSE,2000,"",day,debtId=card.id))
+                            .withdraw(Entry(Kind.WITHDRAWAL,500,"qa-wallet",day,debtId=card.id,id="atm"),50,true)
+                        check(book.totalDebt == 11650L)
+                        send(fresh,book)
+                    }
+                    "review" -> {
+                        check(cloud.flush(doc.space))
+                        val fresh = cloud.document.value!!
+                        check(fresh.book.totalDebt == 11650L && fresh.book.active.expenses() == 2050L)
+                        val cancelled = fresh.book.cancel("atm")
+                        val result = cancelled.copy(statements=listOf(Statement("qa-card","2026-12-31","2027-01-19",2000))).checked()
+                        check(result.totalDebt == cancelled.totalDebt && result.totalDebt == 11100L)
+                        check(result.active.expenses() == 2000L && result.cash == 9333L)
+                        send(fresh,result)
+                    }
+                    "verify" -> {
+                        check(cloud.flush(doc.space))
+                        val book = cloud.document.value!!.book
+                        check(book.customOrder == listOf("qa-card","qa-loan"))
+                        check(book.cash == 9333L && book.totalDebt == 11100L && book.statements.size == 1)
+                    }
+                    "editA", "editB" -> {
+                        val item = doc.book.entries.single { it.id == "offline" }
+                        cloud.save(doc,doc.book.revise(item,item.copy(amount=if (step == "editA") 335 else 336)))
+                        if (step == "editA") check(cloud.flush(doc.space))
+                    }
                     "revoke" -> cloud.revoke()
                     "logout" -> { cloud.logout(); marker.delete() }
                     else -> error("Неизвестный сценарий")
