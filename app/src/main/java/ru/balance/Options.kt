@@ -41,9 +41,10 @@ fun Welcome(vm: BalanceModel, busy: Boolean) {
         Spacer(Modifier.height(44.dp))
         Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
         Text(if (signed) "Мы вместе" else page, style = MaterialTheme.typography.headlineLarge)
-        if (status in listOf("Нужен вход", "Доступ отозван") || signed) Text(status)
+        if (status in listOf("Нужен вход", "Доступ отозван", "Телефон отвязан") || signed) Text(status)
         if (start) {
-            Text("Семейный бюджет, счета и план погашения долгов")
+            if (BuildConfig.DEVICE_LOGIN) DeviceLogin(vm, busy)
+            else Text("Семейный бюджет, счета и план погашения долгов")
             Panel {
                 Title("Знакомство с приложением")
                 Text("Попробуйте вести бюджет на примере семьи. Все изменения останутся в отдельной демоверсии.")
@@ -54,7 +55,10 @@ fun Welcome(vm: BalanceModel, busy: Boolean) {
                 Text("Записи хранятся на этом устройстве. Для переноса заранее создайте копию с паролем.")
                 Action("Открыть локально") { if (!busy) vm.open("personal") }
             }
-            Link("Профиль и доступ") { page = "Профиль и доступ" }
+            if (!BuildConfig.DEVICE_LOGIN) Link("Профиль и доступ") { page = "Профиль и доступ" }
+        } else if (!signed && BuildConfig.DEVICE_LOGIN) {
+            DeviceLogin(vm,busy)
+            Link("К выбору режима") { page = "Баланс" }
         } else if (signed) {
             var name by remember { mutableStateOf("") }
             var code by remember { mutableStateOf("") }
@@ -94,6 +98,31 @@ fun Welcome(vm: BalanceModel, busy: Boolean) {
             }
             Link("К выбору режима") { page = "Баланс" }
         }
+    }
+}
+
+@Composable
+private fun DeviceLogin(vm: BalanceModel, busy: Boolean) {
+    var feedback by remember { mutableStateOf("") }
+    Panel {
+        Title("Войти в семейную книгу")
+        listOf("husband" to "Муж","wife" to "Жена").forEach { (role,label) ->
+            Button(onClick = {
+                feedback = ""
+                vm.network {
+                    try {
+                        vm.cloud.signInDevice(role)
+                    } catch (e: ru.balance.storage.PairingRequired) {
+                        feedback = "Код привязки · ${e.pairing}\nНа ПК откройте «Телефоны», выберите «$label» и введите код в течение 10 минут. Затем ещё раз нажмите «$label»."
+                    } catch (e: ru.balance.storage.SupabaseException) {
+                        if (e.status != 403) throw e
+                        feedback = "Эта роль или телефон уже заняты. Для переноса откройте «Телефоны» на ПК и отвяжите прежнее устройство."
+                    }
+                }
+            }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(label) }
+        }
+        if (feedback.isNotBlank()) Text(feedback)
+        else Text("Подтверждение на ПК требуется только при первой привязке.")
     }
 }
 
@@ -270,6 +299,6 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "security" -> SecurityOptions()
         "export" -> ExportOptions(doc)
-        "about" -> Panel { Title("Баланс · 1.3"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
+        "about" -> Panel { Title("Баланс · 1.3.1"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
     }
 }

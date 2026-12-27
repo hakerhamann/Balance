@@ -8,8 +8,17 @@
 }
 https://{$BALANCE_IP}:48443 {
     tls internal
-    @allowed path /auth/v1/token /auth/v1/logout /rest/v1/rpc/current_family /rest/v1/rpc/create_family /rest/v1/rpc/invite_partner /rest/v1/rpc/join_family /rest/v1/rpc/read_book /rest/v1/rpc/save_book /rest/v1/rpc/revoke_partner /realtime/v1/websocket
+    handle /device/v1/login {
+        reverse_proxy 127.0.0.1:38679
+    }
+    handle /auth/v1/logout {
+        reverse_proxy 172.30.113.13:8000
+    }
+    @allowed path /rest/v1/rpc/current_family /rest/v1/rpc/create_family /rest/v1/rpc/invite_partner /rest/v1/rpc/join_family /rest/v1/rpc/read_book /rest/v1/rpc/save_book /rest/v1/rpc/revoke_partner /realtime/v1/websocket
     handle @allowed {
+        forward_auth 127.0.0.1:38679 {
+            uri /check
+        }
         request_body {
             max_size 2MB
         }

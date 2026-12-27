@@ -15,7 +15,7 @@ import java.time.Instant
 import java.util.UUID
 
 @Serializable
-private data class Binding(val url: String, val session: Session, val family: String? = null, val slot: Int = 1, val synced: Long = 0) {
+private data class Binding(val url: String, val session: Session, val family: String? = null, val slot: Int = 1, val synced: Long = 0, val role: String = "") {
     val space get() = "cloud:$url:${session.userId}:$family"
 }
 
@@ -78,15 +78,47 @@ class Cloud(private val context: Context, private val local: Local, private val 
 
     private suspend fun token(): String {
         if (account.session.expiresAt < Instant.now().epochSecond + 90) {
-            val fresh = try { server.refresh(account.session.refreshToken) }
+            val fresh = try {
+                if (account.role.isEmpty()) server.refresh(account.session.refreshToken)
+                else server.device(account.role, deviceToken())
+            } catch (_: PairingRequired) { throw SupabaseException(403,"42501") }
             catch (e: SupabaseException) {
-                if (e.status in listOf(400,401,403)) throw SupabaseException(401, "session_expired")
+                if (e.status in listOf(400,401)) throw SupabaseException(401, "session_expired")
                 throw e
             }
             check(fresh.userId == account.session.userId)
             persist(account.copy(session = fresh))
         }
         return account.session.accessToken
+    }
+
+    private fun deviceToken(): String {
+        val storage = AtomicFile(File(context.noBackupFilesDir, "device.key"))
+        val aad = "balance-device-v1:$url"
+        if (storage.baseFile.exists()) return vault.unseal(storage.readFully(), aad).decodeToString()
+        val token = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+            .joinToString("") { "%02x".format(it) }
+        val output = storage.startWrite()
+        try {
+            output.write(vault.seal(token.toByteArray(), aad))
+            storage.finishWrite(output)
+        } catch (e: Exception) {
+            storage.failWrite(output)
+            throw e
+        }
+        return token
+    }
+
+    suspend fun signInDevice(role: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            check(binding == null)
+            require(role in listOf("husband","wife"))
+            val client = Supabase(url,key)
+            val session = client.device(role,deviceToken())
+            api = client
+            persist(Binding(url,session,role=role))
+            enter()
+        }
     }
 
     suspend fun authenticate(email: String, password: String, mode: String) =
@@ -139,7 +171,14 @@ class Cloud(private val context: Context, private val local: Local, private val 
 
     private suspend fun enter() {
         if (account.family == null) {
-            val id = rpc("current_family").jsonPrimitive.contentOrNull ?: run {
+            val id = try { rpc("current_family").jsonPrimitive.contentOrNull }
+            catch (e: SupabaseException) {
+                if (e.status == 403 || e.status == 401) {
+                    disconnect(if (e.status == 403) "Телефон отвязан" else "Нужен вход")
+                    return
+                }
+                throw e
+            } ?: run {
                 status.value = "Создайте семью или примите приглашение"
                 return
             }

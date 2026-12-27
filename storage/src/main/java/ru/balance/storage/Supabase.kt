@@ -112,6 +112,18 @@ class Supabase internal constructor(
             })
         }
 
+    internal suspend fun device(role: String, token: String): Session {
+        val data = post("device/v1/login", buildJsonObject {
+            put("role", role)
+            put("token", token)
+        }) as? JsonObject ?: malformed()
+        data.string("pairing")?.let {
+            if (!it.matches(Regex("[0-9]{8}"))) malformed()
+            throw PairingRequired(it)
+        }
+        return data.session()
+    }
+
     suspend fun login(email: String, password: String): Session =
         (post("auth/v1/token?grant_type=password", credentials(email, password)) as? JsonObject
             ?: malformed()).session()
@@ -166,7 +178,7 @@ class Supabase internal constructor(
         fun disconnected() {
             close(IOException("Соединение с каналом обновлений потеряно"))
         }
-        val socket = client.newWebSocket(Request.Builder().url(target).build(), object : WebSocketListener() {
+        val socket = client.newWebSocket(Request.Builder().url(target).header("Authorization","Bearer $accessToken").build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (!webSocket.send(frame(topic, "phx_join", "1", payload))) disconnected()
             }
@@ -224,3 +236,5 @@ class Supabase internal constructor(
         }
     }.conflate()
 }
+
+class PairingRequired(val pairing: String) : IOException("Подтвердите телефон")

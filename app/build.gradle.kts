@@ -60,14 +60,15 @@ android {
     namespace = "ru.balance"
     compileSdk = 35
     defaultConfig {
+        buildConfigField("boolean","DEVICE_LOGIN", (ca.isNotEmpty()).toString())
         buildConfigField("String", "SUPABASE_URL", "\"$endpoint\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"$publicKey\"")
         resValue("string", "app_label", "Баланс")
         applicationId = "ru.balance"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.3"
+        versionCode = 14
+        versionName = "1.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {

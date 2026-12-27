@@ -1,0 +1,18 @@
+[Unit]
+After=balance-docker.service
+[Service]
+DynamicUser=yes
+StateDirectory=balance-devices
+StateDirectoryMode=0700
+LoadCredentialEncrypted=accounts:/srv/balance/private/accounts
+ExecStart=/usr/bin/python3 /opt/balance-https/devices.py
+Restart=on-failure
+MemoryMax=96M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+StandardOutput=null
+StandardError=null
+[Install]
+WantedBy=multi-user.target
