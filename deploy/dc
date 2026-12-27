@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+cd /srv/balance
+. ./env
+cd project/docker
+exec docker compose -p balance -f docker-compose.yml -f docker-compose.kong.yml -f ../deploy/compose.balance.yml -f ../deploy/private.yml "$@"

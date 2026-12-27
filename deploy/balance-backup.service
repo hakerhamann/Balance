@@ -1,0 +1,9 @@
+[Unit]
+After=balance-docker.service
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /srv/balance/project/deploy/backup.sh
+MemoryMax=192M
+Nice=10
+StandardOutput=null
+StandardError=null

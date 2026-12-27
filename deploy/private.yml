@@ -1,0 +1,49 @@
+# Для docker-compose.yml + docker-compose.kong.yml. Запускать только перечисленные сервисы.
+x-log: &quiet
+  driver: none
+services:
+  db:
+    user: "100:101"
+    ulimits:
+      nofile: 65536
+    security_opt: ["apparmor=balance-stack"]
+    mem_limit: 512m
+    logging: *quiet
+  auth:
+    security_opt: ["apparmor=balance-stack"]
+    mem_limit: 128m
+    logging: *quiet
+    environment:
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_LOG_LEVEL: error
+  rest:
+    security_opt: ["apparmor=balance-stack"]
+    mem_limit: 144m
+    logging: *quiet
+    environment:
+      PGRST_LOG_LEVEL: error
+  realtime:
+    security_opt: ["apparmor=balance-stack"]
+    mem_limit: 384m
+    logging: *quiet
+    environment:
+      ERL_AFLAGS: "+S 2:2 -proto_dist inet_tcp"
+  api-gw:
+    security_opt: ["apparmor=balance-stack"]
+    ports: !reset []
+    mem_limit: 288m
+    logging: *quiet
+    networks:
+      default:
+        ipv4_address: 172.30.113.13
+    environment:
+      KONG_PROXY_ACCESS_LOG: "off"
+      KONG_NGINX_WORKER_PROCESSES: "1"
+      KONG_ADMIN_LISTEN: "off"
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.113.0/28

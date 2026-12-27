@@ -2,3 +2,4 @@ gradlew text eol=lf
 gradlew.bat text eol=crlf
 deploy/*.sh text eol=lf
 supabase/**/*.sql text eol=lf
+deploy/dc text eol=lf
