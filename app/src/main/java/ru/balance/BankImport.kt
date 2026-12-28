@@ -195,7 +195,7 @@ internal fun ReviewCard(book: Book, item: ReviewItem, related: List<Pair<Int,Rev
 internal fun ImportPage(doc: Document,vm: BalanceModel,link: String?) {
     val state=vm.imports
     LaunchedEffect(doc) { vm.restoreUndo(doc) }
-    val window=(androidx.compose.ui.platform.LocalContext.current as? android.app.Activity)?.window
+    val window=androidx.activity.compose.LocalActivity.current?.window
     DisposableEffect(window) {
         window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { if (doc.space=="demo" && state.base==null) window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
