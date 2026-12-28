@@ -67,8 +67,8 @@ android {
         applicationId = "ru.balance"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.3.2"
+        versionCode = 16
+        versionName = "1.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
@@ -95,6 +95,8 @@ android {
     buildFeatures { compose = true; buildConfig = true }
 }
 dependencies {
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("com.github.adaptech-cz.Tesseract4Android:tesseract4android:4.9.0@aar")
     testImplementation(platform(libs.bom))
     testImplementation(libs.composeTest)
     testImplementation(libs.robolectric)

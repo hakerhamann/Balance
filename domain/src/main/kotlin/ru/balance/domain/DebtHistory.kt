@@ -9,5 +9,5 @@ import java.time.YearMonth
 fun Book.closingDebt(period: YearMonth, current: YearMonth): Long? {
     if (period > current || debts.isEmpty()) return null
     val through = period.atEndOfMonth().toString()
-    return copy(debts = debts.filter { debtStarts[it.id].orEmpty() <= through }, entries = active.filter { it.debtId.isNotEmpty() && it.date <= through }).totalDebt
+    return at(period.atEndOfMonth()).copy(debts = debts.filter { debtStarts[it.id].orEmpty() <= through }, entries = active.filter { it.debtId.isNotEmpty() && it.date <= through }).totalDebt
 }

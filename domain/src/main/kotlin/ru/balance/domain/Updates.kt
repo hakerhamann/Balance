@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class Accrual(val basis: Int = 0, val roundDaily: Boolean = false) {
-    init { require(basis in setOf(0, 360, 365)) }
+    init { require(basis in setOf(0, 360, 365, 366)) }
 }
 
 fun Book.accrual(debt: Debt) = accruals[debt.id] ?: Accrual()

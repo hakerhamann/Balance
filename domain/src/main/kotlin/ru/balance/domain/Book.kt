@@ -133,7 +133,10 @@ data class Book(
     val priorTerms: List<Debt> = emptyList(),
     val customOrder: List<String> = emptyList(),
     val tariffs: Map<String, List<Tariff>> = emptyMap(),
-    val graceExcluded: Set<String> = emptySet()
+    val graceExcluded: Set<String> = emptySet(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val bankHistory: Map<String,List<Observation>> = emptyMap()
 ) {
     init {
         require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }
@@ -164,16 +167,31 @@ data class Book(
     }
 
     fun balance(account: Account) = Math.addExact(account.opening, movements.first[account.id] ?: 0L)
-    private fun outstanding(debt: Debt) = Math.addExact(debt.opening, movements.second[debt.id] ?: 0L)
+    internal fun outstanding(debt: Debt, through: String = "9999-12-31"): Long {
+        if (debt.id !in bankHistory && through == "9999-12-31")
+            return Math.addExact(debt.opening, movements.second[debt.id] ?: 0L)
+        val state = snapshot(debt.id,through)?.data
+        val base = (state?.principal ?: state?.total ?: debt.opening)
+        return active.filter { it.debtId == debt.id && it.date > state?.day.orEmpty() && it.date <= through }
+            .fold(base) { sum,e -> Math.addExact(sum,e.debtDelta) }
+    }
+    fun liability(debt: Debt): Long {
+        val x = snapshot(debt.id)?.data ?: return remaining(debt)
+        val interest = x.total!! - (x.principal ?: x.total!!)
+        val paid = active.filter { it.debtId == debt.id && it.date > x.day!! }.map { it.interest }.total()
+        return Math.addExact(remaining(debt),(interest-paid).coerceAtLeast(0))
+    }
 
     fun remaining(debt: Debt) = outstanding(debt).coerceAtLeast(0L)
-    fun ownOnCard(debt: Debt) = if (debt.card) Math.negateExact(outstanding(debt).coerceAtMost(0L)) else 0L
+    fun ownOnCard(debt: Debt) = if (debt.card) Math.addExact(snapshot(debt.id)?.data?.amount(Field.OWN) ?: 0L,
+        Math.negateExact(outstanding(debt).coerceAtMost(0L))) else 0L
     val cash get() = Math.addExact(accounts.map(::balance).total(), debts.map(::ownOnCard).total())
-    val totalDebt get() = debts.map(::remaining).total()
+    val totalDebt get() = debts.map(::liability).total()
     val weightedRate: Int get() {
-        val sum = totalDebt
+        val sum = debts.filter { rateKnown(it) && (snapshot(it.id)?.data?.principal != null || snapshot(it.id)==null) }.map(::remaining).total()
         if (sum == 0L) return 0
         return debts.sumOf { debt ->
+            if (!rateKnown(debt) || snapshot(debt.id)?.data?.let { it.principal == null } == true) return@sumOf java.math.BigDecimal.ZERO
             val terms = effective(debt)
             val withdrawn = if (debt.card) cardBalance(debt).cash else 0L
             (remaining(debt) - withdrawn).toBigDecimal() * terms.rate.toBigDecimal() +
@@ -193,6 +211,12 @@ data class Book(
         require(runCatching { LocalDate.parse(date) }.isSuccess) { "Проверьте дату" }
         require(member.isBlank() || member in members) { "Неизвестный участник" }
         val cardPurchase = debtId.isNotEmpty() && kind in listOf(Kind.EXPENSE, Kind.REFUND)
+        if (kind in listOf(Kind.EXPENSE,Kind.WITHDRAWAL) && debtId in bankHistory) {
+            val card = debts.single { it.id==debtId }
+            val state = snapshot(debtId)?.data
+            if (state!=null && date > state.day!!) require(card.limit>0 && state.principal!=null &&
+                Math.addExact(outstanding(card),amount)<=card.limit) { "Недостаточно подтверждённого лимита" }
+        }
         if (cardPurchase) {
             require(accountId.isEmpty() && debts.any { it.id == debtId && it.card }) { "Выберите кредитную карту" }
         } else {
@@ -221,6 +245,7 @@ data class Book(
         }
         if (graceExcluded.isNotEmpty()) require(entries.filter { it.kind == Kind.EXPENSE && it.debtId.isNotBlank() }
             .map { it.id }.toSet().containsAll(graceExcluded))
+        validateBank()
         validateUpdates()
         validatePlans()
         validatePeriods()
@@ -234,7 +259,11 @@ data class Book(
         for (debt in debts) {
             val value = outstanding(debt)
             if (debt.card) {
-                require(value <= debt.limit) { "Превышен кредитный лимит" }
+                val x = snapshot(debt.id)?.data
+                val initial = x?.principal ?: x?.total ?: 0L
+                val cap = if (x != null && (debt.limit == 0L || x.principal == null)) initial
+                    else Math.addExact(debt.limit,x?.amount(Field.OVERDRAFT) ?: 0L)
+                require(value <= cap) { "Превышен кредитный лимит" }
             } else require(value >= 0L) { "Платёж больше остатка долга" }
         }
         cash // проверка переполнения до сохранения

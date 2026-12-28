@@ -140,6 +140,21 @@ fun Book.calendar(from: LocalDate, through: LocalDate, today: LocalDate = LocalD
 }
 
 internal fun Book.paymentEvents(debt: Debt, from: LocalDate, through: LocalDate) = sequence {
+    if (debt.id in bankHistory && !canForecast(debt)) {
+        val data = snapshot(debt.id)?.data
+        val known = points(debt.id).filter { !it.paid && it.date > data?.day.orEmpty() }.associate { it.date to it.amount }.toMutableMap()
+        if (debt.due != UNKNOWN_DATE && debt.payment>0) known.putIfAbsent(debt.due,
+            (debt.payment - (data?.amount(Field.PAID) ?: 0L)).coerceAtLeast(0L))
+        var credit = regularPayments[debt.id].orEmpty().filter { it.date > data?.day.orEmpty() }.map { it.amount }.total()
+        for ((key,amount) in known.toSortedMap()) {
+            val date = LocalDate.parse(key)
+            val left = (amount-credit).coerceAtLeast(0L)
+            credit = (credit-amount).coerceAtLeast(0L)
+            if (left>0 && date in from..through && liability(debt)>0)
+                yield(PlannedEvent(date,debt.name,Kind.PAYMENT,left,debtId=debt.id))
+        }
+        return@sequence
+    }
     val periods = dues(debt)
     val opening = remaining(debt)
     var balance = opening

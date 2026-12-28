@@ -30,6 +30,7 @@ object Backup {
     private const val CONTRACTS = 0x42414C36 // BAL6
     private const val BILLING = 0x42414C37 // BAL7
     private const val PERIODS = 0x42414C38 // BAL8
+    private const val IMPORT = 0x42414C41 // BALA
     private const val MAGIC = 0x42414C39 // BAL9
     private const val SALT = 16
     private const val NONCE = 12
@@ -91,7 +92,7 @@ object Backup {
             require(bytes.size <= MAX_BYTES)
             val salt = ByteArray(SALT).also(random::nextBytes)
             val nonce = ByteArray(NONCE).also(random::nextBytes)
-            val header = ByteBuffer.allocate(HEADER).putInt(MAGIC).put(scope)
+            val header = ByteBuffer.allocate(HEADER).putInt(if (book.bankHistory.isEmpty()) MAGIC else IMPORT).put(scope)
                 .put(salt).put(nonce).putInt(bytes.size).array()
             val engine = cipher(Cipher.ENCRYPT_MODE, password, salt, nonce)
             engine.updateAAD(header)
@@ -109,7 +110,7 @@ object Backup {
         val header = ByteArray(HEADER).also(stream::readFully)
         val buffer = ByteBuffer.wrap(header)
         val version = buffer.int
-        require(version in LEGACY..MAGIC && buffer.get() == scope)
+        require((version in LEGACY..MAGIC || version == IMPORT) && buffer.get() == scope)
         val salt = ByteArray(SALT).also { buffer.get(it) }
         val nonce = ByteArray(NONCE).also { buffer.get(it) }
         val length = buffer.int
@@ -120,8 +121,9 @@ object Backup {
         engine.updateAAD(header)
         val bytes = engine.doFinal(encrypted)
         return try {
-            val text = (if (version == MAGIC) expand(bytes) else bytes).decodeToString(throwOnInvalidSequence = true)
+            val text = (if (version >= MAGIC) expand(bytes) else bytes).decodeToString(throwOnInvalidSequence = true)
             val book = format.decodeFromString<Book>(text)
+            require(version == IMPORT || book.bankHistory.isEmpty())
             val canonical = format.encodeToString(book)
             // Сравниваем со строгой схемой исходной версии, включая порядок и обязательные поля.
             val previous = when (version) {
@@ -137,7 +139,7 @@ object Backup {
             val billing = if (version >= BILLING) contracts else contracts.dropLast(1) + ""","billingRules":{}}"""
             val periods = if (version >= PERIODS) billing else billing.dropLast(1) +
                 ""","accountStarts":{},"accruals":{},"cycles":{},"revisions":[],"priorTerms":[]}"""
-            val expected = if (version == MAGIC) periods else periods.dropLast(1) +
+            val expected = if (version >= MAGIC) periods else periods.dropLast(1) +
                 ""","customOrder":[],"tariffs":{},"graceExcluded":[]}"""
             require(text.endsWith("}") && canonical == expected)
             validate(book)
@@ -169,6 +171,11 @@ object Backup {
         val debtsById = debts.associateBy { it.id }
         accounts.forEach { require(it.id.isNotBlank() && it.name.isNotBlank()) }
         debts.forEach {
+            if (it.id in bankHistory) {
+                require(it.name.isNotBlank() && it.payment >= 0 && it.initial >= 0 && it.limit>=0 && it.rate in -1..100000)
+                LocalDate.parse(it.due)
+                return@forEach
+            }
             require(it.id.isNotBlank() && it.name.isNotBlank() && it.payment > 0 && it.initial > 0)
             require(it.opening >= 0 && if (it.card) it.limit > 0 else it.opening <= it.initial)
             require(it.rate in 0..100_000 && (it.cashRate ?: 0) in 0..100_000 && it.graceAmount >= 0)

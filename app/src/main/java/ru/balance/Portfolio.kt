@@ -17,7 +17,7 @@ import java.util.Locale
 
 private fun String.dayLabel() = LocalDate.parse(this).format(
     DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("ru-RU")))
-private fun Int?.rateText() = this?.let {
+private fun Int?.rateText() = this?.takeIf { it>=0 }?.let {
     BigDecimal.valueOf(toLong(), 2).stripTrailingZeros().toPlainString().replace('.', ',') + " %"
 } ?: "Не указана"
 

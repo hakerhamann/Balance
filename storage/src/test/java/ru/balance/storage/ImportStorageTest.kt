@@ -1,0 +1,70 @@
+package ru.balance.storage
+
+import javax.crypto.KeyGenerator
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import ru.balance.domain.*
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[34])
+class ImportStorageTest {
+    private val context=RuntimeEnvironment.getApplication()
+    private val vault=Vault { KeyGenerator.getInstance("AES").generateKey() }
+    private val x=BankParser.parse(listOf(Page("Локо-Банк Автокредит;Номер договора TEST09456;На дату 10.02.2025;Текущая задолженность 12500")),"demo").single().data
+
+    @Test fun encryptedUndoSurvivesReopeningAndRejectsLateEdits() = runBlocking {
+        val local=Local(context,vault)
+        val before=local.open("personal")
+        val plan=before.book.applyBank(listOf(Proposal(x,"Я")),before.revision)
+        val after=local.save(before,plan.book)
+        assertTrue(runCatching { local.save(before,plan.book) }.isFailure)
+        local.close()
+        val second=Local(context,vault)
+        try {
+            assertEquals(after,second.open("personal"))
+            assertEquals(before,second.personalUndo(after))
+            assertNull(second.personalUndo(after.copy(book=after.book.copy(incomePlan=100))))
+            val late=second.save(after,plan.book.copy(incomePlan=200))
+            assertNull(second.personalUndo(late))
+            assertTrue(runCatching { second.save(after,before.book) }.isFailure)
+            assertEquals(late,second.open("personal"))
+        } finally { second.close() }
+    }
+
+    @Test fun backupScopesAndUnknownPayload() {
+        val b=Book().applyBank(listOf(Proposal(x,"Я")),1).book
+        val out=ByteArrayOutputStream()
+        val pass=java.util.UUID.randomUUID().toString().toCharArray()
+        Backup.encrypt("demo",b,pass,out)
+        val bytes=out.toByteArray()
+        assertEquals("BALA",String(bytes,0,4))
+        assertEquals(b,Backup.decrypt("demo",pass,bytes.inputStream()))
+        assertThrows(Exception::class.java) { Backup.decrypt("personal",pass,bytes.inputStream()) }
+        val payload=Json.encodeToString(b)
+        assertFalse(payload.contains("TEST09456",true))
+        assertThrows(Exception::class.java) { Json.decodeFromString<Book>(payload.replaceFirst("\"bankHistory\":","\"rawOCR\":0,\"bankHistory\":")) }
+    }
+
+    @Test fun noSignalBeforeConsentOrAcrossLeases() {
+        val s=Signals(context,vault)
+        val key="cloud:a:device:one"
+        s.receive("bank","one",1) { error("Disabled") }
+        s.configure(key,mapOf("bank" to Bank.ALFA))
+        s.receive("other","one",1) { error("Wrong source") }
+        s.receive("bank","one",1) { "Код 12345" }
+        repeat(2) { s.receive("bank","two",2) { "Покупка 123,45 ₽" } }
+        assertEquals(12345L,s.view(key).items.single().amount)
+        assertTrue(s.view("cloud:a:device:two").items.isEmpty())
+        assertFalse(context.noBackupFilesDir.resolve("signals").readText().contains("Покупка"))
+        s.forget(key)
+        assertEquals(Inbox(),s.view(key))
+    }
+}

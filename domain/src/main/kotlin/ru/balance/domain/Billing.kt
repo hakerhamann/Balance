@@ -16,7 +16,9 @@ fun Book.withBilling(debt: Debt, value: Billing) =
     copy(billingRules = billingRules + (debt.id to value)).checked()
 
 fun Book.freeCash(card: Debt, day: LocalDate): Long {
-    var available = tariff(card, day).free
+    var available = observations(card.id).lastOrNull {
+        (it.data[Field.EFFECTIVE] ?: it.data.day.orEmpty()) <= day.toString() && it.data[Field.FREE]!=null
+    }?.data?.amount(Field.FREE) ?: tariff(card, day).free
     if (available == 0L) return 0
     val start = day.withDayOfMonth(1).toString()
     val end = day.toString()

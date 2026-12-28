@@ -295,6 +295,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
         db.withTransaction {
             if (db.pages().pending(doc.space) >= 100) throw FamilyLimit("В очереди 100 изменений. Дождитесь отправки. Новое изменение не сохранено.")
             db.replacePages(rows, previous.revision)
+            local.rememberImport(previous,doc)
             journal.enqueue(Pending(UUID.randomUUID().toString(), doc.space, previous.revision, payload))
         }
         return doc
@@ -450,6 +451,13 @@ class Cloud(private val context: Context, private val local: Local, private val 
         }
     }
 
+    suspend fun importUndo(current: Document): Document? = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (current!=updates.value || current.space!=account.space || conflict.value) null
+            else local.importBackup(current)
+        }
+    }
+
     suspend fun backup(): Book? = withContext(Dispatchers.IO) {
         lock.withLock {
             check(updates.value?.space == account.space)
@@ -470,6 +478,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
         file.delete()
         binding = null
         if (privateMode && prior?.family != null) {
+            runCatching { local.signals.forget(prior.space) }
             // У старой очереди остаётся прежнее пространство. Новая привязка получит новый lease.
             runCatching {
                 if (db.pages().pending(prior.space)>0) cached(prior.space)?.let {

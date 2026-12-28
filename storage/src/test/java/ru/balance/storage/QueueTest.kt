@@ -5,6 +5,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
+import ru.balance.domain.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 class QueueTest {
     private class Memory : Journal() {
@@ -53,5 +56,42 @@ class QueueTest {
         assertTrue(task.flush("family"))
         assertEquals(1, pulls)
         assertNull(db.first("family"))
+    }
+
+    @Test fun twoOfflineImportsAndRevokedDevice() = runBlocking {
+        val source=BankParser.parse(listOf(Page("Сбербанк Потребительский кредит;Номер договора TEST12345;На дату 01.02.2025;Основной долг 2350")),"household")
+        val p=Proposal(source.single().data,"Жена")
+        var remote=Book(members=listOf("Муж","Жена"))
+        var version=0L
+        var revoked=false
+        fun enqueue() = remote.applyBank(listOf(p),version).book
+        val first=enqueue()
+        val second=enqueue()
+        val other=Memory()
+        suspend fun stage(queue: Memory,book: Book,id: String) {
+            val payload=Json.encodeToString(book).toByteArray()
+            queue.commit(Snapshot("family",1,payload),Pending(id,"family",0,payload))
+        }
+        stage(db,first,"one")
+        stage(other,second,"two")
+        val server=object:Replica {
+            override fun invalidations(space: String)=emptyFlow<Unit>()
+            override suspend fun pullAndMerge(space: String) {}
+            override suspend fun push(change: Pending): Receipt {
+                if (revoked) throw IOException()
+                if (version!=change.base) return Receipt.CONFLICT
+                remote=Json.decodeFromString<Book>(change.payload.decodeToString()).checked()
+                version++
+                return Receipt.ACCEPTED
+            }
+        }
+        assertTrue(Synchronize(db,server).flush("family"))
+        assertFalse(Synchronize(other,server).flush("family"))
+        assertEquals(second,Json.decodeFromString<Book>(other.first("family")!!.payload.decodeToString()))
+        assertEquals(1,remote.applyBank(listOf(p),version).skipped)
+        revoked=true
+        assertTrue(runCatching { Synchronize(other,server).flush("family") }.isFailure)
+        assertEquals(235000L,remote.totalDebt)
+        assertEquals(1,remote.debts.size)
     }
 }

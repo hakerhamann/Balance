@@ -12,7 +12,7 @@ data class RateChange(val debtId: String, val date: String, val before: Int, val
 
 fun Book.withDebt(item: Debt, opened: String, today: LocalDate = LocalDate.now()): Book {
     val old = debts.find { it.id == item.id }
-    val history = if (old != null && (old.rate != item.rate || old.cashRate != item.cashRate)) {
+    val history = if (old != null && rateKnown(old) && (old.rate != item.rate || old.cashRate != item.cashRate)) {
         rates + RateChange(item.id, today.toString(), old.rate, item.rate, old.cashRate, item.cashRate)
     } else rates
     val starts = if (opened.isEmpty()) debtStarts - item.id else debtStarts + (item.id to opened)
@@ -21,7 +21,7 @@ fun Book.withDebt(item: Debt, opened: String, today: LocalDate = LocalDate.now()
         priorTerms = if (old != null && item != old) priorTerms + old else priorTerms).checked()
 }
 
-fun Book.archivedLoans() = debts.filter { !it.card && remaining(it) == 0L }
+fun Book.archivedLoans() = debts.filter { !it.card && liability(it) == 0L }
 
 fun Book.goalProgress(goal: Goal): Goal {
     val id = goalAccounts[goal.id] ?: return goal
@@ -67,10 +67,11 @@ internal fun Book.splitBalance(card: Debt, through: String, onCash: (Entry, Long
                                onPayment: (Entry, Long) -> Unit): CardBalance {
     require(card.card)
     val cashFirst = contract(card).cashFirst
-    var balance = card.opening
-    var cash = 0L
+    val state = snapshot(card.id,through)?.data
+    var balance = (state?.principal ?: state?.total ?: card.opening)
+    var cash = minOf(state?.amount(Field.CASH) ?: 0L,balance.coerceAtLeast(0L))
     var ownWithdrawn = 0L
-    active.filter { it.debtId == card.id && it.date <= through }.sortedBy { it.date }.forEach { e ->
+    active.filter { it.debtId == card.id && it.date > state?.day.orEmpty() && it.date <= through }.sortedBy { it.date }.forEach { e ->
         if (e.kind == Kind.WITHDRAWAL) {
             val own = minOf(e.amount, Math.negateExact(balance.coerceAtMost(0L)))
             ownWithdrawn = Math.addExact(ownWithdrawn, own)

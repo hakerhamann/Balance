@@ -258,6 +258,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
             if (!vm.cloud.privateMode) if (doc.shared) Link("Выйти из аккаунта") { vm.network { vm.cloud.logout() } } else Link("Сменить режим") { vm.leave() }
         }
         "settings" -> Panel {
+            if (!demo) Item(Icons.Outlined.Notifications,"Банковские уведомления") { go("signals") }
             Item(Icons.Outlined.Person,"Профиль и доступ") { go("profile") }
             Item(Icons.Outlined.AccountBalance,"Счета и банки") { go("accounts") }
             Item(Icons.Outlined.Category,"Категории расходов") { go("categories") }
@@ -327,6 +328,6 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "security" -> SecurityOptions()
         "export" -> if (!doc.shared) ExportOptions(doc)
-        "about" -> Panel { Title("Баланс · 1.3.2"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
+        "about" -> Panel { Title("Баланс · 1.4.0"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
     }
 }

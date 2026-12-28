@@ -13,7 +13,7 @@ fun Book.overview(month: YearMonth): Overview {
     val last = month.atEndOfMonth().toString()
     val rows = active.filter { it.date in first..last }
     val series = balanceSeries(month, month.atEndOfMonth())
-    val loans = debts.filterNot { it.card }
+    val loans = debts.filter { !it.card && it.initial>0 }
     val principal = loans.map { it.initial }.total()
     return Overview(series.last(), Math.subtractExact(series.last(), series.first()), rows.income(), rows.expenses(),
         totalDebt, principal - loans.map(::remaining).total(), principal)
@@ -38,8 +38,10 @@ fun Book.balanceSeries(month: YearMonth, through: java.time.LocalDate): List<Lon
         var outstanding = card.opening
         var own = 0L
         byCard.getValue(card.id).forEachIndexed { index, delta ->
-            outstanding = Math.addExact(outstanding, delta)
-            val next = Math.negateExact(minOf(0L, outstanding))
+            outstanding = if (card.id in bankHistory) outstanding(card,first.plusDays(index-1L).toString())
+                else Math.addExact(outstanding, delta)
+            val next = Math.addExact(Math.negateExact(minOf(0L, outstanding)),
+                snapshot(card.id,first.plusDays(index-1L).toString())?.data?.amount(Field.OWN) ?: 0L)
             changes[index] = Math.addExact(changes[index], next - own)
             own = next
         }

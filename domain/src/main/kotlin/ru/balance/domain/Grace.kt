@@ -13,6 +13,17 @@ data class GraceLine(val statement: Statement, val required: Long)
 /** Суммы выписок независимы. Каждая копейка основного долга учитывается один раз. */
 fun Book.graceLines(card: Debt, today: LocalDate): List<GraceLine> {
     if (!card.card) return emptyList()
+    val snapshot = snapshot(card.id,today.toString())?.data
+    val imported = observations(card.id).lastOrNull { it.data.windows.isNotEmpty() && it.data.day.orEmpty() <= today.toString() }?.data
+    if (imported != null) {
+        var credit = active.filter { it.debtId==card.id && it.kind==Kind.PAYMENT &&
+            it.date > (imported.day ?: snapshot?.day.orEmpty()) && it.date <= today.toString() }.map { it.amount-it.interest }.total()
+        return imported.windows.filter { it.amount!=null }.sortedBy { it.end }.map { w ->
+            val used = minOf(credit,w.amount!!)
+            credit -= used
+            GraceLine(Statement(card.id,w.start ?: imported.day.orEmpty(),w.end,w.amount),w.amount-used)
+        }
+    }
     val base = if (card.graceAmount > 0 && card.grace.isNotEmpty())
         listOf(Statement(card.id, card.graceSince, card.grace, card.graceAmount)) else emptyList()
     val terms = (base + statements.filter { it.cardId == card.id })
@@ -59,6 +70,7 @@ fun Book.graceStatus(debt: Debt, today: LocalDate = LocalDate.now()): GraceStatu
 
 /** При приоритете снятий для сохранения льготы нужно покрыть и остаток снятий. */
 fun Book.forecast(debt: Debt, today: LocalDate = LocalDate.now(), preserve: Boolean = true): List<Installment> {
+    if (!canForecast(debt)) return emptyList()
     val snapshot = at(today)
     if (snapshot !== this) return snapshot.forecast(debt, today, preserve)
     val periods = dues(debt)

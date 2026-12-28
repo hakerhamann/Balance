@@ -108,6 +108,7 @@ internal class Vault(private val loadKey: () -> SecretKey = {
 
 class Local internal constructor(private val context: Context, internal val vault: Vault) : BookRepository {
     constructor(context: Context) : this(context, Vault())
+    val signals = Signals(context,vault)
     internal val db = Room.databaseBuilder(context, LocalDb::class.java, "balance.db").build()
     private val json = Json { encodeDefaults = true }
     private val lockKey = booleanPreferencesKey("requireAuthentication")
@@ -129,9 +130,40 @@ class Local internal constructor(private val context: Context, internal val vaul
         val updated = previous.copy(revision = previous.revision + 1, book = next)
         require(previous.space in listOf("personal", "demo"))
         val data = vault.pack(updated.space, updated.revision, json.encodeToString(next.checked()).toByteArray())
-        db.replacePages(data, previous.revision)
+        db.withTransaction {
+            db.replacePages(data, previous.revision)
+            rememberImport(previous,updated)
+        }
         updated
     }
+    // Обе страницы отмены обновляются в той же транзакции, что и книга.
+    internal suspend fun rememberImport(before: Document, after: Document) {
+        if (before.book.bankHistory==after.book.bankHistory) return
+        val key=after.space+":undo-import"
+        if (after.book.bankHistory.values.sumOf { it.size } <= before.book.bankHistory.values.sumOf { it.size }) {
+            db.pages().clear("pages|$key|")
+            db.journal().remove(key)
+            return
+        }
+        val payload=json.encodeToString(before.book).toByteArray()
+        db.replacePages(vault.pack(key,after.revision,stamp(after.book)+payload))
+    }
+
+    private fun stamp(book: Book) = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(json.encodeToString(book).toByteArray())
+
+    internal suspend fun importBackup(current: Document): Document? {
+        val key=current.space+":undo-import"
+        val (revision,bytes)=db.unpack(key,vault) ?: return null
+        if (revision!=current.revision || !bytes.copyOfRange(0,32).contentEquals(stamp(current.book))) return null
+        return current.copy(revision=revision-1,book=json.decodeFromString<Book>(bytes.decodeToString(32)).checked())
+    }
+
+    suspend fun personalUndo(current: Document): Document? = withContext(Dispatchers.IO) {
+        require(current.space in listOf("personal","demo"))
+        importBackup(current)
+    }
+
     private fun recoverySpace(space: String): String {
         require(space == "personal" || space == "demo")
         return "before-restore:$space"

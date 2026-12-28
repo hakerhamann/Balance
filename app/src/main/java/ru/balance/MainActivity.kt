@@ -26,6 +26,8 @@ import androidx.navigation.compose.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import ru.balance.domain.Book
+import ru.balance.domain.Proposal
+import ru.balance.domain.applyBank
 import ru.balance.domain.dashboardData
 import ru.balance.domain.reportData
 import ru.balance.domain.ReportFilter
@@ -72,10 +74,14 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     private val vm by viewModels<BalanceModel>()
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        vm.imports.receive(intent)
         if (!BuildConfig.DEVICE_LOGIN && intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState==null) vm.imports.receive(intent)
+        if (intent.action in listOf(android.content.Intent.ACTION_SEND,android.content.Intent.ACTION_SEND_MULTIPLE))
+            setIntent(android.content.Intent(this,MainActivity::class.java))
         if (!BuildConfig.DEVICE_LOGIN && savedInstanceState == null && intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
@@ -117,8 +123,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 val family by vm.cloud.document.collectAsState()
                 val doc = if (BuildConfig.DEVICE_LOGIN) family else state.doc ?: family
                 val transferring = !BuildConfig.DEVICE_LOGIN && files.mode != null
-                DisposableEffect(doc?.space, transferring) {
-                    if (doc?.space == "demo" && !transferring) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                DisposableEffect(doc?.space, transferring, vm.imports.incoming.isEmpty(),vm.imports.base==null) {
+                    if (doc?.space == "demo" && !transferring && vm.imports.incoming.isEmpty() && vm.imports.base==null) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     onDispose { window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
                 }
                 LaunchedEffect(doc?.space) {
@@ -165,8 +171,58 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
     private val repository: BookRepository = local
     private val mutable = MutableStateFlow(ScreenState())
     val state = mutable.asStateFlow()
+    internal val imports = Imports(app,viewModelScope)
+    private suspend fun saveChecked(doc: Document, book: Book): Document {
+        if (doc.shared) {
+            cloud.save(doc,book)
+            return doc.copy(revision=doc.revision+1,book=book)
+        }
+        check(!cloud.privateMode && state.value.doc==doc)
+        val next=repository.save(doc,book)
+        mutable.update { it.copy(doc=next) }
+        return next
+    }
+    internal fun confirmImport(doc: Document, rows: List<Proposal>) = network {
+        check(imports.base==doc)
+        val plan = try {
+            withContext(Dispatchers.Default) {
+                doc.book.applyBank(rows.sortedByDescending { it.data.total!=null },doc.revision)
+            }
+        } catch (e: ImportConflict) {
+            imports.message=e.message.orEmpty()
+            return@network
+        } catch (_: IllegalArgumentException) {
+            imports.message="Сверьте банк, владельца, остаток, дату и привязку. Подтвердите замечания в карточках."
+            return@network
+        }
+        if (plan.book!=doc.book) {
+            val after=saveChecked(doc,plan.book)
+            imports.undo=doc to after
+        }
+        val ignored=imports.items.count { !it.include }
+        imports.clear()
+        imports.message="Создано · ${plan.created}   Обновлено · ${plan.updated}   Пропущено · ${plan.skipped+ignored}"
+    }
+    internal suspend fun restoreUndo(doc: Document) {
+        if (imports.undo!=null || doc.book.bankHistory.isEmpty()) return
+        val before=if (doc.shared) cloud.importUndo(doc) else local.personalUndo(doc)
+        if (before!=null && (if (doc.shared) cloud.document.value else state.value.doc)==doc)
+            imports.undo=before to doc
+    }
+
+    internal fun undoImport(before: Document, after: Document) = network {
+        check(imports.undo==(before to after))
+        saveChecked(after,before.book)
+        imports.undo=null
+        imports.message="Импорт отменён"
+    }
     val theme = local.theme
     init {
+        viewModelScope.launch {
+            cloud.signedIn.collect { signed ->
+                if (!signed && (imports.base?.shared==true || imports.undo?.first?.shared==true)) imports.clear(true)
+            }
+        }
         val space = handle.get<String>("space")
         if (!cloud.privateMode) { if (space != null) open(space) else network { cloud.resume() } }
         else handle.remove<String>("space")
@@ -243,6 +299,7 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
         else runChange { local.setTheme(value); mutable.value.doc }
     }
     fun leave() {
+        imports.clear(true)
         if (!mutable.value.busy) {
             handle.remove<String>("space")
             mutable.value = ScreenState()
@@ -260,7 +317,7 @@ private val tabs = listOf(
     Tab("more","Ещё",Icons.Outlined.MoreHoriz)
 )
 private val titles = tabs.associate { it.path to it.label } + mapOf(
-    "cycle" to "Расчётный период", "method" to "Начисление процентов", "newRate" to "Новая ставка", "rules" to "Тариф карты",
+    "signals" to "Банковские уведомления", "import" to "Умный импорт", "cycle" to "Расчётный период", "method" to "Начисление процентов", "newRate" to "Новая ставка", "rules" to "Тариф карты",
     "statements" to "Выписки и льготы", "rates" to "Ставки", "archive" to "Архив кредитов",
     "health" to "Здоровье семьи", "spending" to "Анализ расходов", "forecast" to "Календарь платежей",
     "home" to "Наши финансы", "accounts" to "Счета и банки", "budget" to "Семейный бюджет",
@@ -307,6 +364,14 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
             val root = tabs[selected].path
             val go: (String) -> Unit = { nav.navigate("page/$it") }
             val back: () -> Unit = { nav.popBackStack() }
+            LaunchedEffect(vm.imports.incoming,doc.space) {
+                val inputs=vm.imports.incoming
+                if (inputs.isNotEmpty()) {
+                    vm.imports.incoming=emptyList()
+                    go("import")
+                    vm.imports.load(doc,inputs,"",null)
+                }
+            }
             LaunchedEffect(vm.showReminders, doc.space) {
                 if (vm.showReminders && doc.space == "personal") {
                     vm.showReminders = false
@@ -350,6 +415,8 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                         }
                         if (page == "home" && doc.book.accounts.isEmpty()) Action("Настроить пространство") { go("start") }
                         when (page) {
+                            "signals" -> NotificationPage(doc,vm)
+                            "import" -> ImportPage(doc,vm,route.substringAfter(':',"").ifBlank { null })
                             "more","family","settings","appearance","security","export","about","profile","start" ->
                                 Options(page, doc, vm, theme, go)
                             else -> {

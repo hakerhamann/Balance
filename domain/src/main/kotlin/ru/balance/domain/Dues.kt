@@ -6,17 +6,25 @@ import java.time.temporal.ChronoUnit
 
 /** Даты всегда отсчитываются от договора, в том числе после короткого февраля. */
 class Dues internal constructor(private val debt: Debt, payments: List<Entry>,
-                                private val cashPaid: Map<String, Long> = emptyMap()) {
+                                private val cashPaid: Map<String, Long> = emptyMap(),
+                                points: List<Point> = emptyList(), private val since: String? = null,
+                                private val holiday: ClosedRange<String>? = null) {
     private val anchor = LocalDate.parse(debt.due)
+    private val overrides = points.associateBy { YearMonth.from(LocalDate.parse(it.date)) }
+    private fun point(month: Long) = overrides[YearMonth.from(anchor.plusMonths(month))]
+    private fun planned(month: Long) = point(month)?.let { LocalDate.parse(it.date) } ?: anchor.plusMonths(month)
     private val posted = payments.groupBy {
         val day = LocalDate.parse(it.date)
         val month = ChronoUnit.MONTHS.between(YearMonth.from(anchor), YearMonth.from(day))
-        if (anchor.plusMonths(month) > day) month - 1 else month
+        if (since != null && day < anchor) 0L else if (planned(month) > day) month - 1 else month
     }
-    private val offset = generateSequence(0L) { it + 1 }.first { paid(it) < debt.payment || debt.payment <= 0 }
+    private fun skipped(i: Long) = point(i)?.paid == true || holiday?.contains(planned(i).toString()) == true
+    private val offset = (0L until MONTHS.toLong()).firstOrNull {
+        !skipped(it) && (paid(it) < (point(it)?.amount ?: debt.payment) || debt.payment <= 0)
+    } ?: MONTHS.toLong()
     private fun paid(month: Long) = posted[month].orEmpty().map { it.amount }.total()
-    fun date(index: Long) = anchor.plusMonths(offset + index)
-    fun unpaid(index: Long, payment: Long = debt.payment) = (payment - paid(offset + index)).coerceAtLeast(0)
+    fun date(index: Long) = planned(offset + index)
+    fun unpaid(index: Long, payment: Long = debt.payment) = if (skipped(offset+index)) 0L else ((point(offset+index)?.amount ?: payment) - paid(offset + index)).coerceAtLeast(0)
     internal fun charge(index: Long, balance: Long, cash: Long, deferred: Long, rule: Contract,
                         daily: Boolean, accrual: Accrual, start: LocalDate = date(index - 1)): Long {
         val actual = posted[offset + index].orEmpty()
@@ -25,23 +33,31 @@ class Dues internal constructor(private val debt: Debt, payments: List<Entry>,
         val drawn = actual.map { cashPaid[it.id] ?: 0L }.total()
         val split = Math.addExact(cash, drawn)
         val protected = if (deferred == 0L) 0L else minOf(before - split, Math.addExact(deferred, principal - drawn))
-        val interest = rule.charge(debt, before, split, protected, start, date(index), daily, accrual)
+        val first = if (since!=null) maxOf(start,LocalDate.parse(since)) else start
+        val cost = point(offset+index)?.interest
+        val interest = cost ?: rule.charge(debt, before, split, protected, first, date(index), daily, accrual)
         return (interest - actual.map { it.interest }.total()).coerceAtLeast(0)
     }
 }
 
 internal fun Book.dues(debt: Debt): Dues {
-    val payments = regularPayments[debt.id].orEmpty()
-    if (!debt.card || payments.isEmpty()) return Dues(debt, payments)
+    val state = snapshot(debt.id)?.data
+    val payments = regularPayments[debt.id].orEmpty().filter { it.date > state?.day.orEmpty() }
+    val start = fact(debt.id,Field.HOLIDAY_START)
+    val end = fact(debt.id,Field.HOLIDAY_END)
+    val holiday = if (start!=null && end!=null) start..end else null
+    if (!debt.card || payments.isEmpty()) return Dues(debt, payments,points=points(debt.id),since=state?.day,holiday=holiday)
     val cash = mutableMapOf<String, Long>()
     splitBalance(debt, "9999-12-31", { entry, amount -> cash[entry.id] = amount }) { _, _ -> }
-    return Dues(debt, payments, cash)
+    return Dues(debt, payments, cash,points(debt.id),state?.day,holiday)
 }
 
 /** Будущие проводки не меняют расчёт на выбранный день. */
 internal fun Book.at(day: LocalDate): Book {
     val end = day.toString()
-    return if (lastEntryDate <= end) this else copy(entries = entries.filter { it.date <= end })
+    val history = bankHistory.mapValues { (_,v) -> v.filter { it.data.day.orEmpty() <= end } }
+    return if (lastEntryDate <= end && history == bankHistory) this
+        else copy(entries = entries.filter { it.date <= end }, bankHistory=history)
 }
 
 fun Book.withOrder(ids: List<String>): Book {

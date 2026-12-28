@@ -168,6 +168,7 @@ fun Book.compareEarly(
     reducePayment: Boolean,
     today: LocalDate = LocalDate.now()
 ): EarlyComparison? {
+    if (!canForecast(debt)) return null
     val whenPaid = runCatching { LocalDate.parse(date) }.getOrNull() ?: return null
     val snapshot = at(today)
     if (snapshot !== this) return snapshot.compareEarly(debt, amount, date, reducePayment, today)
@@ -206,7 +207,7 @@ fun Book.plan(
     val snapshot = at(today)
     if (snapshot !== this) return snapshot.plan(strategy, extra, order, policy, today)
     val open = debts.filter { remaining(it) > 0 }
-    if (extra < 0 || open.isEmpty() || open.any { it.rate < 0 || it.payment <= 0 }) return null
+    if (extra < 0 || open.isEmpty() || open.any { !canForecast(it) || it.rate < 0 || it.payment <= 0 }) return null
     val high = open.sortedByDescending { effective(it, today).rate }
     val small = open.sortedBy(::remaining)
     val sorted = when (strategy) {

@@ -402,7 +402,10 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
         "rules" -> if (debt?.card == true) CardRules(debt, finish)
         "cycle" -> if (debt?.card == true) CycleForm(debt, finish)
         "statements" -> if (debt?.card == true) Statements(debt, save, go)
-        "addDebt","editDebt" -> debtForm(debt,finish)
+        "addDebt","editDebt" -> {
+            if (page=="addDebt") Link("Из документов или скриншотов") { go("import") }
+            debtForm(debt,finish)
+        }
         "debt" -> if(debt!=null) detail(debt,go,save)
         "plan", "calculator" -> {
             if (openDebts.isEmpty()) {
@@ -500,7 +503,10 @@ private fun Book.operation(target: Debt?, finish:(Book)->Unit, go:(String)->Unit
     if (withdrawal && debt != null) key(debt.id) {
         val tariff = tariff(debt, date.date() ?: LocalDate.now())
         val available = remember(this@operation, debt, date) { date.date()?.let { freeCash(debt, it) } ?: 0L }
-        val calculated = tariff.fee(amount?.coerceAtLeast(0) ?: 0L, available)
+        val source=observations(debt.id).lastOrNull { it.data[Field.FREE]!=null || it.data[Field.FEE_RATE]!=null }?.data
+        val calculated = if (source!=null) source.withdrawalFee(amount?.coerceAtLeast(0) ?: 0L,available)
+            else if (debt.id in bankHistory && debt.id !in tariffs) null
+            else tariff.fee(amount?.coerceAtLeast(0) ?: 0L, available)
         if (tariff.free > 0 && date.date() != null) {
             Highlight("Без комиссии на дату", money(available), positive)
             progress(available, tariff.free, positive)
@@ -508,7 +514,8 @@ private fun Book.operation(target: Debt?, finish:(Book)->Unit, go:(String)->Unit
         }
         val manual = field("Комиссия по чеку, ₽", numeric = true)
         fee = if (manual.isBlank()) calculated else manual.amount()
-        Caption("По тарифу " + money(calculated) + ". Оставьте поле пустым для расчёта по тарифу.")
+        if (calculated==null) Caption("База комиссии неизвестна. Укажите сумму по чеку, включая явный ноль.")
+        else Caption("По тарифу " + money(calculated) + ". Оставьте поле пустым для расчёта по тарифу.")
         if ((fee ?: 0) > 0) {
             Text("Откуда списать комиссию")
             onCard = chips(listOf("С карты", "Со счёта")) == 0
@@ -842,10 +849,10 @@ private fun Book.debtForm(old:Debt?, finish:(Book)->Unit) {
         old?.let { if(card) it.limit.input() else it.initial.input() }.orEmpty(),true).amount()
     val opening = old?.opening ?: field("Текущая задолженность, ₽",numeric=true).amount()
     if (old != null && contract(old).steps.isNotEmpty()) Caption("Базовые ставки действуют до первой даты из раздела «История ставок».")
-    val rate = field(if(card) "Покупки, % годовых" else "Годовая ставка, %",old?.rate?.toLong()?.input().orEmpty(),true).amount()
+    val rate = field(if(card) "Покупки, % годовых" else "Годовая ставка, %",old?.rate?.takeIf { it>=0 }?.toLong()?.input().orEmpty(),true).amount()
     val cashRate = if(card) field("Снятие наличных, % (если известно)",old?.cashRate?.toLong()?.input().orEmpty(),true) else ""
     val payment = field(if(card) "Минимальный платёж, ₽" else "Ежемесячный платёж, ₽",old?.payment?.input().orEmpty(),true).amount()
-    val due = field("Ближайший платёж",old?.due ?: LocalDate.now().plusMonths(1).toString())
+    val due = field("Ближайший платёж",old?.due?.takeIf { it!=UNKNOWN_DATE } ?: LocalDate.now().plusMonths(1).toString())
     val opened = field("Дата открытия (ГГГГ-ММ-ДД)", debtStarts[old?.id].orEmpty())
     val firstRecord = old?.let { debt -> entries.filter { it.debtId == debt.id }.minOfOrNull { it.date } }
     val validDate = opened.isEmpty() || (opened.length == 10 && opened.date()?.year in 1..9999 &&
@@ -892,6 +899,7 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
     val balance = remaining(d)
     val color = if (d.card) Color(0xFF9363D8) else primary
     val today = LocalDate.now()
+    BankSummary(d,go)
     val grace = remember(this, d, today) { if (d.card) graceStatus(d, today) else null }
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -905,16 +913,18 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
             }
         }
         debtStarts[d.id]?.let { Caption("Дата открытия · " + it.pretty()) }
-        total("Текущая задолженность", balance)
-        if (d.card) {
+        total("Текущая задолженность", liability(d))
+        if (snapshot(d.id)?.data?.principal==null && d.id in bankHistory) {
+            Caption("Разбивка остатка не подтверждена")
+        } else if (d.card && d.limit>0) {
             progress(balance, d.limit, color)
             metric("Использовано из " + d.limit.rub(), percent(balance, d.limit))
             val split = cardBalance(d)
-            MetricPair("Долг за покупки", money(split.purchases), "Долг за снятия", money(split.cash))
+            if (d.id !in bankHistory) MetricPair("Долг за покупки", money(split.purchases), "Долг за снятия", money(split.cash))
             if (split.cash > 0) Caption((if (contract(d).cashFirst) "Сначала погашаются снятия. " else "Сначала погашаются покупки. ") +
                 if (effective(d).cashRate == null) "Для снятий применена ставка покупок." else "Снятия рассчитаны по отдельной ставке.")
             MetricPair("Доступный кредит", (d.limit-balance).rub(), "Свои средства", ownOnCard(d).rub())
-        } else {
+        } else if (!d.card && d.initial>0) {
             progress(d.initial-balance, d.initial, positive)
             metric("Погашено из " + d.initial.rub(), percent(d.initial-balance, d.initial), positive)
         }
@@ -927,10 +937,10 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
                 if (next.date.toString() != d.due) Caption("Взнос учтён. Следующая дата рассчитана по договору.")
             }
         }
-        if (d.card) MetricPair("Ставка по покупкам", effective(d).rate.toLong().input()+" %",
+        if (!rateKnown(d)) Caption("Ставка не указана") else if (d.card) MetricPair("Ставка по покупкам", effective(d).rate.toLong().input()+" %",
             "Снятие наличных", effective(d).cashRate?.let { it.toLong().input()+" %" } ?: "Не указана")
         else metric("Годовая ставка", effective(d).rate.toLong().input()+" %")
-        if (d.card) metric("Снятие без комиссии", money(freeCash(d, today)))
+        if (d.card && (d.id !in bankHistory || fact(d.id,Field.FREE)!=null)) metric("Снятие без комиссии", money(freeCash(d, today)))
     }
     if (balance > 0) Action("Внести платёж") { go("pay:"+d.id) }
     if (d.card) Panel {
@@ -990,7 +1000,7 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
     }
     val prior = priorTerms.filter { it.id == d.id }
     if (prior.isNotEmpty() && toggle("Предыдущие условия")) prior.asReversed().forEach {
-        metric(it.due.pretty(), it.payment.rub() + " · " + it.rate.toLong().input() + " %")
+        metric(if(it.due==UNKNOWN_DATE) "Срок неизвестен" else it.due.pretty(), (if(it.payment>0) it.payment.rub() else "Платёж неизвестен") + if(it.rate>=0) " · " + it.rate.toLong().input() + " %" else "")
     }
     Panel { history(active.filter { it.debtId == d.id }, save) }
 }
@@ -1195,7 +1205,7 @@ private fun Book.debtList(go: (String) -> Unit) {
             if (stacked) Column(Modifier.weight(1f)) {
                 Caption("Общая задолженность")
                 Title(totalDebt.rub())
-                Caption("Ср. ставка · " + weightedRate.toLong().input()+" %")
+                Caption("Ср. ставка · " + (if (debts.any { !rateKnown(it) }) "нет данных" else weightedRate.toLong().input()+" %"))
             } else Row(Modifier.weight(1f)) {
                 Column(Modifier.weight(1.7f)) {
                     Caption("Общая задолженность")
@@ -1203,7 +1213,7 @@ private fun Book.debtList(go: (String) -> Unit) {
                 }
                 Column(Modifier.weight(1f).background(positive.copy(alpha=.09f), MaterialTheme.shapes.small).padding(7.dp)) {
                     Caption("Ср. ставка")
-                    Text(weightedRate.toLong().input()+" %", color = positive, fontWeight = FontWeight.Bold)
+                    Text((if (debts.any { !rateKnown(it) }) "нет данных" else weightedRate.toLong().input()+" %"), color = positive, fontWeight = FontWeight.Bold)
                 }
             }
             Box {
@@ -1228,7 +1238,7 @@ private fun Book.debtList(go: (String) -> Unit) {
             3 -> (plan(Strategy.AVALANCHE)?.order.orEmpty() + debts).distinct()
             else -> debts.sortedBy { due[it]?.date ?: LocalDate.MAX }
         }
-        sorted.filter { it.card || remaining(it) > 0 }.filter { when(filter) {
+        sorted.filter { it.card || liability(it) > 0 }.filter { when(filter) {
             1 -> !it.card && it.type != "Заём"
             2 -> it.card
             3 -> it.type == "Заём"
@@ -1247,20 +1257,20 @@ private fun Book.debtList(go: (String) -> Unit) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (stacked || d.name.length > 14 || balance.rub().length > 13) {
                         Title(d.name)
-                        Text(balance.rub(), fontWeight = FontWeight.Bold)
+                        Text(liability(d).rub(), fontWeight = FontWeight.Bold)
                     } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(d.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(balance.rub(), fontWeight = FontWeight.Bold)
+                        Text(liability(d).rub(), fontWeight = FontWeight.Bold)
                     }
                     val amount = if(d.card) balance else d.initial - balance
                     val limit = if(d.card) d.limit else d.initial
                     val label = if(d.card) "Использовано" else "Погашено"
-                    Caption(limit.rub() + "  ·  " + effective(d).rate.toLong().input() + " %")
+                    Caption((if (limit>0) limit.rub()+"  ·  " else "") + if (rateKnown(d)) effective(d).rate.toLong().input()+" %" else "Ставка неизвестна")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.weight(1f).semantics { contentDescription = label + " " + percent(amount, limit) }) {
+                        if (limit>0) Box(Modifier.weight(1f).semantics { contentDescription = label + " " + percent(amount, limit) }) {
                             progress(amount, limit, if (d.card) primary else positive)
                         }
-                        Caption(percent(amount, limit))
+                        if (limit>0) Caption(percent(amount, limit))
                     }
                     val next = due[d]
                     if (balance == 0L) Text("Нет долга", color = positive)
@@ -1271,7 +1281,7 @@ private fun Book.debtList(go: (String) -> Unit) {
                     }
                     if (d.card) {
                         val grace = remember(this@debtList, d) { graceStatus(d) }
-                        Caption("Доступно " + money(d.limit - balance) +
+                        if(d.limit>0 && (d.id !in bankHistory || snapshot(d.id)?.data?.principal!=null)) Caption("Доступно " + money((d.limit - balance).coerceAtLeast(0L)) +
                             if (grace == null || grace.expired) "" else " · Для льготы " + money(grace.required))
                     }
                 }
@@ -1279,6 +1289,7 @@ private fun Book.debtList(go: (String) -> Unit) {
         }
     }
     Action("Добавить долг") { go("addDebt") }
+    Link("Из документов или скриншотов") { go("import") }
     OutlinedButton({ go("plan") }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium) {
         Icon(Icons.AutoMirrored.Rounded.TrendingDown, null)
         Spacer(Modifier.width(8.dp))

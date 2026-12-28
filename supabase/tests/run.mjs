@@ -18,7 +18,7 @@ try {
         grant usage on schema auth to authenticated;
     `)
     const migrations = readdirSync(root + "migrations").filter(f => f.endsWith(".sql")).sort()
-    for (const file of [...migrations.map(f => "migrations/" + f), "tests/ledger.sql", "tests/family.sql", "tests/household.sql"]) {
+    for (const file of [...migrations.map(f => "migrations/" + f), "tests/ledger.sql", "tests/family.sql", "tests/household.sql", "tests/import.sql"]) {
         await db.exec(readFileSync(root + file, "utf8"))
         console.log("Пройдено", file)
     }
