@@ -1,0 +1,61 @@
+{
+  "format": "Balance Import",
+  "version": 1,
+  "importId": "sample-multiple-products",
+  "generatedAt": "2025-02-01T10:00:00+03:00",
+  "currency": "RUB",
+  "asOf": "2025-01-31",
+  "sources": [
+    {
+      "id": "bank",
+      "kind": "STATEMENT",
+      "origin": "BANK_REPORTED",
+      "date": "2025-01-31"
+    }
+  ],
+  "products": [
+    {
+      "id": "wife-ozon",
+      "name": "Кредитка",
+      "bank": "OZON",
+      "type": "CARD",
+      "owner": "Жена",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 410000,
+        "PURCHASES": 250000,
+        "CASH": 100000,
+        "TRANSFERS": 60000,
+        "GRACED": 200000,
+        "OUTSIDE": 210000,
+        "LIMIT": 2000000,
+        "AVAILABLE": 1400000,
+        "RATE": "29",
+        "CASH_RATE": "39",
+        "TRANSFER_RATE": "45",
+        "FREE": 500000,
+        "FEE_RATE": "3",
+        "FIXED": 10000
+      },
+      "commission": "ON_EXCESS",
+      "allocation": "CASH_FIRST"
+    },
+    {
+      "id": "husband-split",
+      "name": "Рассрочка",
+      "bank": "OZON",
+      "type": "INSTALLMENT",
+      "owner": "Муж",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 300000,
+        "PAYMENT": 100000,
+        "RATE": "0",
+        "DUE": "2025-02-20"
+      }
+    }
+  ],
+  "operations": []
+}

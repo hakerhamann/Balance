@@ -18,12 +18,13 @@ import ru.balance.domain.*
 class ImportStorageTest {
     private val context=RuntimeEnvironment.getApplication()
     private val vault=Vault { KeyGenerator.getInstance("AES").generateKey() }
-    private val x=BankParser.parse(listOf(Page("Локо-Банк Автокредит;Номер договора TEST09456;На дату 10.02.2025;Текущая задолженность 12500")),"demo").single().data
+    private val x=BankData(Bank.LOKO,Product.AUTO,Source.SCREEN,mapOf(Field.AS_OF to "2025-02-10",Field.TOTAL to "12500"),tokens=mapOf("uid" to "a".repeat(64)))
 
     @Test fun encryptedUndoSurvivesReopeningAndRejectsLateEdits() = runBlocking {
         val local=Local(context,vault)
         val before=local.open("personal")
-        val plan=before.book.applyBank(listOf(Proposal(x,"Я")),before.revision)
+        val json=java.io.File("../examples/import/consumer-loan.json").readBytes()
+        val plan=BalanceImport.read(json,before.book).preview(before.revision).result
         val after=local.save(before,plan.book)
         assertTrue(runCatching { local.save(before,plan.book) }.isFailure)
         local.close()
@@ -40,7 +41,12 @@ class ImportStorageTest {
     }
 
     @Test fun backupScopesAndUnknownPayload() {
-        val b=Book().applyBank(listOf(Proposal(x,"Я")),1).book
+        val legacyDebt=Debt("Автокредит",0,0,-1,0,UNKNOWN_DATE,type=Product.AUTO.title,
+            bank=Bank.LOKO.title,owner="Я",id="legacy")
+        val legacy=Book(debts=listOf(legacyDebt),bankHistory=mapOf("legacy" to
+            listOf(Observation(x,"00000000-0000-0000-0000-000000000001",0,1,null,true))))
+        assertEquals(1250000L,legacy.checked().totalDebt)
+        val b=BalanceImport.read(java.io.File("../examples/import/credit-card.json").readBytes(),legacy).preview(2).result.book
         val out=ByteArrayOutputStream()
         val pass=java.util.UUID.randomUUID().toString().toCharArray()
         Backup.encrypt("demo",b,pass,out)

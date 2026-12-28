@@ -26,9 +26,6 @@ import androidx.navigation.compose.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import ru.balance.domain.Book
-import ru.balance.domain.Proposal
-import ru.balance.domain.ImportConflict
-import ru.balance.domain.applyBank
 import ru.balance.domain.dashboardData
 import ru.balance.domain.reportData
 import ru.balance.domain.ReportFilter
@@ -100,15 +97,15 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         vm.imports.receive(intent)
-        if (!BuildConfig.DEVICE_LOGIN && intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
+        if (intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         if (savedInstanceState==null) vm.imports.receive(intent)
-        if (intent.action in listOf(android.content.Intent.ACTION_SEND,android.content.Intent.ACTION_SEND_MULTIPLE))
+        if (intent.action in listOf(android.content.Intent.ACTION_SEND,android.content.Intent.ACTION_VIEW))
             setIntent(android.content.Intent(this,MainActivity::class.java))
-        if (!BuildConfig.DEVICE_LOGIN && savedInstanceState == null && intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
+        if (savedInstanceState == null && intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         prompt = DevicePrompt(this, gate)
@@ -214,19 +211,8 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
         mutable.update { it.copy(doc=next) }
         return next
     }
-    internal fun confirmImport(doc: Document, proposal: Proposal) = network {
-        check(imports.base==doc && imports.items.singleOrNull()?.proposal==proposal)
-        val plan = try {
-            withContext(Dispatchers.Default) {
-                doc.book.applyBank(listOf(proposal),doc.revision)
-            }
-        } catch (e: ImportConflict) {
-            imports.message=e.message.orEmpty()
-            return@network
-        } catch (_: IllegalArgumentException) {
-            imports.message="Сверьте банк, владельца, остаток, дату и привязку. Проверьте замечания в карточке."
-            return@network
-        }
+    internal fun confirmImport(doc: Document, plan: ru.balance.domain.Applied) = network {
+        check(imports.base==doc && imports.preview?.result===plan)
         if (plan.book!=doc.book) {
             val after=saveChecked(doc,plan.book)
             imports.undo=doc to after
@@ -251,7 +237,7 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
     init {
         viewModelScope.launch {
             cloud.signedIn.collect { signed ->
-                if (!signed && (imports.selection!=null || imports.draftSpace?.startsWith("cloud:")==true || imports.base?.shared==true || imports.undo?.first?.shared==true)) imports.clear(true)
+                if (!signed && (imports.base?.shared==true || imports.undo?.first?.shared==true)) imports.clear(true)
             }
         }
         val space = handle.get<String>("space")
@@ -348,7 +334,7 @@ private val tabs = listOf(
     Tab("more","Ещё",Icons.Outlined.MoreHoriz)
 )
 private val titles = tabs.associate { it.path to it.label } + mapOf(
-    "signals" to "Банковские уведомления", "import" to "Умный импорт", "cycle" to "Расчётный период", "method" to "Начисление процентов", "newRate" to "Новая ставка", "rules" to "Тариф карты",
+    "signals" to "Банковские уведомления", "import" to "Импорт из JSON", "cycle" to "Расчётный период", "method" to "Начисление процентов", "newRate" to "Новая ставка", "rules" to "Тариф карты",
     "statements" to "Выписки и льготы", "rates" to "Ставки", "archive" to "Архив кредитов",
     "health" to "Здоровье семьи", "spending" to "Анализ расходов", "forecast" to "Календарь платежей",
     "home" to "Наши финансы", "accounts" to "Счета и банки", "budget" to "Семейный бюджет",
@@ -400,14 +386,11 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                 if (inputs.isNotEmpty()) {
                     vm.imports.incoming=emptyList()
                     go("import")
-                    if (vm.imports.bank==null) vm.imports.sharedInputs=inputs
-                    else if (vm.imports.items.isEmpty() && vm.imports.draftLink==null)
-                        vm.imports.load(doc,inputs,"",null)
-                    else vm.imports.message="Завершите черновик и отправьте файлы повторно"
+                    vm.imports.load(doc,inputs.single())
                 }
             }
             LaunchedEffect(vm.showReminders, doc.space) {
-                if (vm.showReminders && doc.space == "personal") {
+                if (vm.showReminders && (doc.space == "personal" || BuildConfig.DEVICE_LOGIN && doc.shared)) {
                     vm.showReminders = false
                     go("alerts")
                 }
@@ -420,7 +403,8 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                     var dirty by rememberSaveable { mutableStateOf(false) }
                     var confirm by remember { mutableStateOf(false) }
                     val form = page in setOf("rules","method","newRate","editDebt","addDebt","entry","account","pay","early","goal","contribution","categories","addPlan","cycle")
-                    val leave = { if (dirty && form) confirm = true else back() }
+                    val leave = { if (page=="import") vm.imports.clear()
+                        if (dirty && form) confirm = true else back() }
                     BackHandler(dirty && form) { confirm = true }
                     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
                         title = { Title("Выйти без сохранения?") },
@@ -450,7 +434,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                         if (page == "home" && doc.book.accounts.isEmpty()) Action("Настроить пространство") { go("start") }
                         when (page) {
                             "signals" -> NotificationPage(doc,vm)
-                            "import" -> ImportPage(doc,vm,route.substringAfter(':',"").ifBlank { null })
+                            "import" -> ImportPage(doc,vm,back)
                             "more","family","settings","appearance","security","export","about","profile","start" ->
                                 Options(page, doc, vm, theme, go)
                             else -> {

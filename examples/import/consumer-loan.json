@@ -1,0 +1,44 @@
+{
+  "format": "Balance Import",
+  "version": 1,
+  "importId": "sample-consumer-loan",
+  "generatedAt": "2025-02-01T10:00:00+03:00",
+  "currency": "RUB",
+  "asOf": "2025-01-31",
+  "sources": [
+    {
+      "id": "bank",
+      "kind": "STATEMENT",
+      "origin": "BANK_REPORTED",
+      "date": "2025-01-31"
+    }
+  ],
+  "products": [
+    {
+      "id": "husband-consumer",
+      "name": "Потребительский",
+      "bank": "SBER",
+      "type": "LOAN",
+      "owner": "Муж",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "INITIAL": 100000000,
+        "PRINCIPAL": 63000000,
+        "TOTAL": 63000000,
+        "RATE": "12.00",
+        "APR": "13.1245",
+        "PAYMENT": 2200000,
+        "DUE": "2025-02-15",
+        "ISSUED": "2023-02-15",
+        "DAY": 15
+      },
+      "method": "ANNUITY",
+      "accrual": "MONTHLY",
+      "opened": "2023-02-15",
+      "status": "ACTIVE",
+      "mask": "4321"
+    }
+  ],
+  "operations": []
+}

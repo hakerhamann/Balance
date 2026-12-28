@@ -74,6 +74,16 @@ class Cloud(private val context: Context, private val local: Local, private val 
         active.value = true
     }
 
+    suspend fun reminderBook(): Book? = withContext(Dispatchers.IO) {
+        lock.withLock {
+            check(privateMode)
+            restore()
+            if (binding==null || conflict.value) return@withLock null
+            if (updates.value==null) verifyAndEnter()
+            updates.value?.takeIf { binding!=null && it.space==account.space && !conflict.value }?.book
+        }
+    }
+
     suspend fun resume() = withContext(Dispatchers.IO) {
         lock.withLock {
             if (privateMode) updates.value = null

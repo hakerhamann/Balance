@@ -71,7 +71,7 @@ internal fun Book.splitBalance(card: Debt, through: String, onCash: (Entry, Long
     var balance = (state?.principal ?: state?.total ?: card.opening)
     var cash = minOf(state?.amount(Field.CASH) ?: 0L,balance.coerceAtLeast(0L))
     var ownWithdrawn = 0L
-    active.filter { it.debtId == card.id && it.date > state?.day.orEmpty() && it.date <= through }.sortedBy { it.date }.forEach { e ->
+    active.filter { it.debtId == card.id && afterCutoff(it,state?.day) && it.date <= through }.sortedBy { it.date }.forEach { e ->
         if (e.kind == Kind.WITHDRAWAL) {
             val own = minOf(e.amount, Math.negateExact(balance.coerceAtMost(0L)))
             ownWithdrawn = Math.addExact(ownWithdrawn, own)

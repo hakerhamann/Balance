@@ -7,3 +7,5 @@ dependencies {
     implementation(libs.json)
     testImplementation(libs.junit)
 }
+
+sourceSets.main { resources.srcDir("../schemas") }

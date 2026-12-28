@@ -59,12 +59,11 @@ class QueueTest {
     }
 
     @Test fun twoOfflineImportsAndRevokedDevice() = runBlocking {
-        val source=BankParser.parse(listOf(Page("Сбербанк Потребительский кредит;Номер договора TEST12345;На дату 01.02.2025;Основной долг 2350")),"household")
-        val p=Proposal(source.single().data,"Жена")
+        val input=java.io.File("../examples/import/consumer-loan.json").readBytes()
         var remote=Book(members=listOf("Муж","Жена"))
         var version=0L
         var revoked=false
-        fun enqueue() = remote.applyBank(listOf(p),version).book
+        fun enqueue() = BalanceImport.read(input,remote).preview(version).result.book
         val first=enqueue()
         val second=enqueue()
         val other=Memory()
@@ -88,10 +87,10 @@ class QueueTest {
         assertTrue(Synchronize(db,server).flush("family"))
         assertFalse(Synchronize(other,server).flush("family"))
         assertEquals(second,Json.decodeFromString<Book>(other.first("family")!!.payload.decodeToString()))
-        assertEquals(1,remote.applyBank(listOf(p),version).skipped)
+        assertEquals(1,BalanceImport.read(input,remote).preview(version).result.skipped)
         revoked=true
         assertTrue(runCatching { Synchronize(other,server).flush("family") }.isFailure)
-        assertEquals(235000L,remote.totalDebt)
+        assertEquals(63000000L,remote.totalDebt)
         assertEquals(1,remote.debts.size)
     }
 }

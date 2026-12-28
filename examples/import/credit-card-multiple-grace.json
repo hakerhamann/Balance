@@ -1,0 +1,63 @@
+{
+  "format": "Balance Import",
+  "version": 1,
+  "importId": "sample-credit-card-multiple-grace",
+  "generatedAt": "2025-02-01T10:00:00+03:00",
+  "currency": "RUB",
+  "asOf": "2025-01-31",
+  "sources": [
+    {
+      "id": "bank",
+      "kind": "STATEMENT",
+      "origin": "BANK_REPORTED",
+      "date": "2025-01-31"
+    }
+  ],
+  "products": [
+    {
+      "id": "husband-alfa",
+      "name": "Две льготы",
+      "bank": "ALFA",
+      "type": "CARD",
+      "owner": "Муж",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 400000,
+        "LIMIT": 2500000,
+        "AVAILABLE": 1900000,
+        "MINIMUM": 20000,
+        "DUE": "2025-02-10"
+      },
+      "grace": [
+        {
+          "id": "a",
+          "end": "2025-02-18",
+          "amount": 120000,
+          "type": "PURCHASES"
+        },
+        {
+          "id": "b",
+          "end": "2025-03-20",
+          "amount": 280000,
+          "type": "PURCHASES"
+        }
+      ],
+      "statements": [
+        {
+          "id": "dec",
+          "date": "2024-12-31",
+          "start": "2024-12-01",
+          "end": "2024-12-31"
+        },
+        {
+          "id": "jan",
+          "date": "2025-01-31",
+          "start": "2025-01-01",
+          "end": "2025-01-31"
+        }
+      ]
+    }
+  ],
+  "operations": []
+}

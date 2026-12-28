@@ -1,0 +1,72 @@
+{
+  "format": "Balance Import",
+  "version": 1,
+  "importId": "sample-loan-with-deferral",
+  "generatedAt": "2025-02-01T10:00:00+03:00",
+  "currency": "RUB",
+  "asOf": "2025-01-31",
+  "sources": [
+    {
+      "id": "bank",
+      "kind": "STATEMENT",
+      "origin": "BANK_REPORTED",
+      "date": "2025-01-31"
+    }
+  ],
+  "products": [
+    {
+      "id": "husband-moved",
+      "name": "Кредит с переносом",
+      "bank": "SBER",
+      "type": "LOAN",
+      "owner": "Муж",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "INITIAL": 100000000,
+        "PRINCIPAL": 63000000,
+        "TOTAL": 63000000,
+        "RATE": "12.00",
+        "APR": "13.1245",
+        "PAYMENT": 2200000,
+        "DUE": "2025-02-15",
+        "ISSUED": "2023-02-15",
+        "DAY": 15,
+        "HOLIDAY_START": "2025-02-01",
+        "HOLIDAY_END": "2025-02-28",
+        "POSTPONED": 1
+      },
+      "method": "ANNUITY",
+      "accrual": "MONTHLY",
+      "opened": "2023-02-15",
+      "status": "ACTIVE",
+      "mask": "4321",
+      "changes": [
+        {
+          "id": "move",
+          "date": "2025-02-15",
+          "kind": "MOVE",
+          "end": "2025-03-17"
+        }
+      ],
+      "schedule": {
+        "id": "deferred",
+        "coverage": "PARTIAL",
+        "rows": [
+          {
+            "id": "row-1",
+            "number": 1,
+            "date": "2025-03-17",
+            "amount": 2200000,
+            "principal": 940000,
+            "interest": 1260000,
+            "status": "PLANNED",
+            "origin": "DOCUMENTED",
+            "moved": true
+          }
+        ]
+      }
+    }
+  ],
+  "operations": []
+}

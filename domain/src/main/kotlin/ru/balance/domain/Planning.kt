@@ -140,12 +140,15 @@ fun Book.calendar(from: LocalDate, through: LocalDate, today: LocalDate = LocalD
 }
 
 internal fun Book.paymentEvents(debt: Debt, from: LocalDate, through: LocalDate) = sequence {
-    if (debt.id in bankHistory && !canForecast(debt)) {
+    val imported = imports.lastOrNull { it.debtId==debt.id && "schedule" in it.product }
+    val complete = imported?.full==true && activePoints(debt).isNotEmpty()
+    if (debt.id in bankHistory && (complete || !canForecast(debt))) {
         val data = snapshot(debt.id)?.data
-        val known = points(debt.id).filter { !it.paid && it.date > data?.day.orEmpty() }.associate { it.date to it.amount }.toMutableMap()
-        if (debt.due != UNKNOWN_DATE && debt.payment>0) known.putIfAbsent(debt.due,
+        val known = activePoints(debt).filter { !it.paid && it.date > data?.day.orEmpty() }.associate { it.date to it.amount }.toMutableMap()
+        val holiday = data?.get(Field.HOLIDAY_START)?.let { start -> data[Field.HOLIDAY_END]?.let { start..it } }
+        if (!complete && debt.due != UNKNOWN_DATE && debt.payment>0 && holiday?.contains(debt.due)!=true) known.putIfAbsent(debt.due,
             (debt.payment - (data?.amount(Field.PAID) ?: 0L)).coerceAtLeast(0L))
-        var credit = regularPayments[debt.id].orEmpty().filter { it.date > data?.day.orEmpty() }.map { it.amount }.total()
+        var credit = regularPayments[debt.id].orEmpty().filter { afterCutoff(it,data?.day) }.map { it.amount }.total()
         for ((key,amount) in known.toSortedMap()) {
             val date = LocalDate.parse(key)
             val left = (amount-credit).coerceAtLeast(0L)

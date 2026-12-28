@@ -39,6 +39,53 @@ class WorkspaceTest {
         out.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
     }
 
+    @Test fun jsonViewAndShareKeepOnlyTheUri() {
+        val state=Imports(RuntimeEnvironment.getApplication(),kotlinx.coroutines.MainScope())
+        val uri=android.net.Uri.parse("content://downloads/public_downloads/7")
+        state.receive(android.content.Intent(android.content.Intent.ACTION_VIEW,uri))
+        assertEquals(listOf(uri),state.incoming)
+        assertNull(state.base)
+        state.clear(true)
+        state.receive(android.content.Intent(android.content.Intent.ACTION_SEND)
+            .putExtra(android.content.Intent.EXTRA_STREAM,uri))
+        assertEquals(listOf(uri),state.incoming)
+        assertNull(state.preview)
+    }
+
+    @Test fun avatarStillDecodesAfterImportChanges() {
+        val output=java.io.ByteArrayOutputStream()
+        val image=Bitmap.createBitmap(192,192,Bitmap.Config.ARGB_8888)
+        check(image.compress(Bitmap.CompressFormat.JPEG,85,output))
+        val encoded=android.util.Base64.encodeToString(output.toByteArray(),android.util.Base64.NO_WRAP)
+        assertEquals(192,decodeAvatar(encoded)?.width)
+        assertNull(decodeAvatar("invalid"))
+    }
+
+    @Test fun jsonPreviewAndCancel() {
+        val vm=BalanceModel(RuntimeEnvironment.getApplication(),SavedStateHandle())
+        val doc=Document("demo",7,Book(members=listOf("Муж","Жена")))
+        val file=BalanceImport.read(File("../examples/import/credit-card.json").readBytes(),doc.book)
+        vm.imports.base=doc
+        vm.imports.file=file
+        vm.imports.preview=file.preview(doc.revision)
+        var closed=false
+        ui.setContent {
+            BalanceTheme("Тёмная") {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ImportPage(doc,vm) { closed=true }
+                }
+            }
+        }
+        ui.onNodeWithText("СберКарта",substring=true).assertExists()
+        ui.onNodeWithText("Подтвердить импорт").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Отмена").performScrollTo().performClick()
+        ui.runOnIdle {
+            assertTrue(closed)
+            assertNull(vm.imports.base)
+            assertTrue(doc.book.debts.isEmpty())
+        }
+    }
+
     @Test fun expenseValidationAndPosting() {
         val original = demo()
         var saved: Book? = null

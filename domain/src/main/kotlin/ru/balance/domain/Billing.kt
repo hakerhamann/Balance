@@ -19,12 +19,15 @@ fun Book.freeCash(card: Debt, day: LocalDate): Long {
     var available = observations(card.id).lastOrNull {
         (it.data[Field.EFFECTIVE] ?: it.data.day.orEmpty()) <= day.toString() && it.data[Field.FREE]!=null
     }?.data?.amount(Field.FREE) ?: tariff(card, day).free
-    if (available == 0L) return 0
     val start = day.withDayOfMonth(1).toString()
+    val reported = imports.lastOrNull { it.debtId==card.id && it.product.str("asOf")!! in start..day.toString() &&
+        it.product.num("freeRemaining")!=null }?.product
+    if (reported!=null) available=reported.num("freeRemaining")!!
+    if (available == 0L) return 0
     val end = day.toString()
     for (entry in entries) {
         if (!entry.cancelled && entry.kind == Kind.WITHDRAWAL && entry.debtId == card.id &&
-            entry.date in start..end) {
+            entry.date in start..end && afterCutoff(entry,reported?.str("asOf"))) {
             available -= minOf(available, entry.amount)
             if (available == 0L) break
         }

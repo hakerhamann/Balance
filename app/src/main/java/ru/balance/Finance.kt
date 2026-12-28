@@ -403,7 +403,10 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
         "cycle" -> if (debt?.card == true) CycleForm(debt, finish)
         "statements" -> if (debt?.card == true) Statements(debt, save, go)
         "addDebt","editDebt" -> {
-            if (page=="addDebt") Link("Умный импорт") { go("import") }
+            if (page=="addDebt") {
+                JsonButton("Импортировать JSON")
+                Title("Добавить вручную")
+            }
             debtForm(debt,finish)
         }
         "debt" -> if(debt!=null) detail(debt,go,save)
@@ -420,8 +423,8 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
             val list = remember(this) {
                 openDebts.mapNotNull { d -> nextPayment(d)?.let { d to it } }.sortedBy { it.second.date }
             }
-            if (space == "personal") ReminderOptions()
-            else Caption("Системные напоминания доступны в личной книге.")
+            if (space == "personal" || BuildConfig.DEVICE_LOGIN && space.startsWith("cloud:")) ReminderOptions()
+            else Caption("В этом режиме системные напоминания недоступны.")
             Panel {
                 Title("Сводка за месяц")
                 Link("Календарь платежей") { go("calendar") }
@@ -899,7 +902,7 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
     val balance = remaining(d)
     val color = if (d.card) Color(0xFF9363D8) else primary
     val today = LocalDate.now()
-    BankSummary(d,go)
+    BankSummary(d)
     val grace = remember(this, d, today) { if (d.card) graceStatus(d, today) else null }
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -934,7 +937,9 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
             if (next != null) {
                 MetricPair(if (d.card) "Минимум" else "К оплате", next.amount.rub(), "Ближайшая дата", next.date.toString().pretty())
                 if (next.date < today) Text("Срок прошёл · сверьте оплату", color = negative)
-                if (next.date.toString() != d.due) Caption("Взнос учтён. Следующая дата рассчитана по договору.")
+                val schedule=imports.lastOrNull { it.debtId==d.id && it.estimated(next.date.toString()) }
+                if (schedule!=null) Caption("Расчётный платёж. Сверьте его с графиком банка.")
+                else if (next.date.toString() != d.due) Caption("Следующая дата с учётом графика и оплат.")
             }
         }
         if (!rateKnown(d)) Caption("Ставка не указана") else if (d.card) MetricPair("Ставка по покупкам", effective(d).rate.toLong().input()+" %",
@@ -1281,7 +1286,7 @@ private fun Book.debtList(go: (String) -> Unit) {
                     }
                     if (d.card) {
                         val grace = remember(this@debtList, d) { graceStatus(d) }
-                        if(d.limit>0 && (d.id !in bankHistory || snapshot(d.id)?.data?.principal!=null)) Caption("Доступно " + money((d.limit - balance).coerceAtLeast(0L)) +
+                        if(d.limit>0 && (d.id !in bankHistory || snapshot(d.id)?.data?.principal!=null)) Caption("Доступно " + money(availableCredit(d)) +
                             if (grace == null || grace.expired) "" else " · Для льготы " + money(grace.required))
                     }
                 }
@@ -1289,7 +1294,8 @@ private fun Book.debtList(go: (String) -> Unit) {
         }
     }
     Action("Добавить долг") { go("addDebt") }
-    Link("Умный импорт") { go("import") }
+    JsonButton()
+    Link("История и отмена импорта") { go("import") }
     OutlinedButton({ go("plan") }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium) {
         Icon(Icons.AutoMirrored.Rounded.TrendingDown, null)
         Spacer(Modifier.width(8.dp))

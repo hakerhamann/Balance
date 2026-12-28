@@ -1,0 +1,852 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Balance Import v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "Balance Import"
+    },
+    "version": {
+      "const": 1
+    },
+    "importId": {
+      "$ref": "#/$defs/id"
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 40
+    },
+    "currency": {
+      "const": "RUB"
+    },
+    "asOf": {
+      "$ref": "#/$defs/date"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source"
+      },
+      "minItems": 1,
+      "maxItems": 100
+    },
+    "products": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/product"
+      },
+      "minItems": 1,
+      "maxItems": 60
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/operation"
+      },
+      "minItems": 0,
+      "maxItems": 500
+    },
+    "note": {
+      "$ref": "#/$defs/note"
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "importId",
+    "generatedAt",
+    "currency",
+    "asOf",
+    "products",
+    "sources"
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}$"
+    },
+    "date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^(19[0-9]{2}|2[0-4][0-9]{2}|2500)-[0-9]{2}-[0-9]{2}$"
+    },
+    "money": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999999999999999
+    },
+    "rate": {
+      "type": "string",
+      "pattern": "^((0|[1-9][0-9]{0,2})(\\.[0-9]{1,2})?|1000(\\.0{1,2})?)$"
+    },
+    "note": {
+      "type": "string",
+      "pattern": "^[^\\x00-\\x1f]{1,160}$"
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "DOCUMENTED",
+        "BANK_REPORTED",
+        "USER_CONFIRMED",
+        "CALCULATED",
+        "ESTIMATED",
+        "UNKNOWN"
+      ]
+    },
+    "values": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "DOCUMENT": {
+          "$ref": "#/$defs/date"
+        },
+        "SIGNED": {
+          "$ref": "#/$defs/date"
+        },
+        "ISSUED": {
+          "$ref": "#/$defs/date"
+        },
+        "EFFECTIVE": {
+          "$ref": "#/$defs/date"
+        },
+        "END": {
+          "$ref": "#/$defs/date"
+        },
+        "ORIGINAL_END": {
+          "$ref": "#/$defs/date"
+        },
+        "FIRST": {
+          "$ref": "#/$defs/date"
+        },
+        "DUE": {
+          "$ref": "#/$defs/date"
+        },
+        "TIME": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "MONTHS_COUNT": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1200
+        },
+        "DAY": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 31
+        },
+        "INITIAL": {
+          "$ref": "#/$defs/money"
+        },
+        "ORIGINAL_LIMIT": {
+          "$ref": "#/$defs/money"
+        },
+        "LIMIT": {
+          "$ref": "#/$defs/money"
+        },
+        "AVAILABLE": {
+          "$ref": "#/$defs/money"
+        },
+        "OWN": {
+          "$ref": "#/$defs/money"
+        },
+        "PRINCIPAL": {
+          "$ref": "#/$defs/money"
+        },
+        "TOTAL": {
+          "$ref": "#/$defs/money"
+        },
+        "INTEREST": {
+          "$ref": "#/$defs/money"
+        },
+        "FEES": {
+          "$ref": "#/$defs/money"
+        },
+        "PENALTY": {
+          "$ref": "#/$defs/money"
+        },
+        "CURRENT": {
+          "$ref": "#/$defs/money"
+        },
+        "OVERDUE": {
+          "$ref": "#/$defs/money"
+        },
+        "OVERDRAFT": {
+          "$ref": "#/$defs/money"
+        },
+        "PURCHASES": {
+          "$ref": "#/$defs/money"
+        },
+        "CASH": {
+          "$ref": "#/$defs/money"
+        },
+        "TRANSFERS": {
+          "$ref": "#/$defs/money"
+        },
+        "REFINANCE": {
+          "$ref": "#/$defs/money"
+        },
+        "GRACED": {
+          "$ref": "#/$defs/money"
+        },
+        "OUTSIDE": {
+          "$ref": "#/$defs/money"
+        },
+        "RATE": {
+          "$ref": "#/$defs/rate"
+        },
+        "CASH_RATE": {
+          "$ref": "#/$defs/rate"
+        },
+        "TRANSFER_RATE": {
+          "$ref": "#/$defs/rate"
+        },
+        "APR": {
+          "type": "string",
+          "pattern": "^[0-9]{1,4}(\\.[0-9]{1,8})?$"
+        },
+        "APR_MAX": {
+          "type": "string",
+          "pattern": "^[0-9]{1,4}(\\.[0-9]{1,8})?$"
+        },
+        "APR_MONEY": {
+          "$ref": "#/$defs/money"
+        },
+        "PAYMENT": {
+          "$ref": "#/$defs/money"
+        },
+        "MINIMUM": {
+          "$ref": "#/$defs/money"
+        },
+        "PAID": {
+          "$ref": "#/$defs/money"
+        },
+        "MIN_BODY": {
+          "$ref": "#/$defs/money"
+        },
+        "MIN_INTEREST": {
+          "$ref": "#/$defs/money"
+        },
+        "STOP": {
+          "$ref": "#/$defs/money"
+        },
+        "GRACE": {
+          "$ref": "#/$defs/money"
+        },
+        "FULL": {
+          "$ref": "#/$defs/money"
+        },
+        "FREE": {
+          "$ref": "#/$defs/money"
+        },
+        "FEE_RATE": {
+          "$ref": "#/$defs/rate"
+        },
+        "FIXED": {
+          "$ref": "#/$defs/money"
+        },
+        "FEE_MIN": {
+          "$ref": "#/$defs/money"
+        },
+        "MIN_RATE": {
+          "$ref": "#/$defs/rate"
+        },
+        "FLOOR": {
+          "$ref": "#/$defs/money"
+        },
+        "PERIOD_BODY": {
+          "$ref": "#/$defs/money"
+        },
+        "PERIOD_INTEREST": {
+          "$ref": "#/$defs/money"
+        },
+        "GRACE_DAYS": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1200
+        },
+        "POSTPONED": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1200
+        },
+        "HOLIDAY_START": {
+          "$ref": "#/$defs/date"
+        },
+        "HOLIDAY_END": {
+          "$ref": "#/$defs/date"
+        }
+      },
+      "required": []
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1200
+        },
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "actualDate": {
+          "$ref": "#/$defs/date"
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999999999
+        },
+        "principal": {
+          "$ref": "#/$defs/money"
+        },
+        "interest": {
+          "$ref": "#/$defs/money"
+        },
+        "fee": {
+          "$ref": "#/$defs/money"
+        },
+        "balance": {
+          "$ref": "#/$defs/money"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PLANNED",
+            "PAID",
+            "DEFERRED",
+            "CANCELLED"
+          ]
+        },
+        "moved": {
+          "type": "boolean"
+        },
+        "origin": {
+          "$ref": "#/$defs/origin"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "amount",
+        "status",
+        "origin"
+      ]
+    },
+    "grace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "start": {
+          "$ref": "#/$defs/date"
+        },
+        "end": {
+          "$ref": "#/$defs/date"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "PURCHASES",
+            "REFINANCE",
+            "OTHER",
+            "CASH",
+            "TRANSFERS"
+          ]
+        },
+        "amount": {
+          "$ref": "#/$defs/money"
+        },
+        "terms": {
+          "$ref": "#/$defs/note"
+        },
+        "statementId": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "id",
+        "end",
+        "type"
+      ]
+    },
+    "statement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "start": {
+          "$ref": "#/$defs/date"
+        },
+        "end": {
+          "$ref": "#/$defs/date"
+        },
+        "due": {
+          "$ref": "#/$defs/date"
+        },
+        "minimum": {
+          "$ref": "#/$defs/money"
+        },
+        "paid": {
+          "$ref": "#/$defs/money"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "start",
+        "end"
+      ]
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "productId": {
+          "$ref": "#/$defs/id"
+        },
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "PAYMENT",
+            "EARLY",
+            "EXPENSE",
+            "REFUND",
+            "WITHDRAWAL"
+          ]
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999999999
+        },
+        "interest": {
+          "$ref": "#/$defs/money"
+        },
+        "account": {
+          "$ref": "#/$defs/note"
+        },
+        "category": {
+          "$ref": "#/$defs/note"
+        }
+      },
+      "required": [
+        "id",
+        "productId",
+        "date",
+        "kind",
+        "amount"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "origin": {
+          "$ref": "#/$defs/origin"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "CONTRACT",
+            "CERTIFICATE",
+            "SCREEN",
+            "SCHEDULE",
+            "TERMS",
+            "STATEMENT"
+          ]
+        },
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "note": {
+          "$ref": "#/$defs/note"
+        }
+      },
+      "required": [
+        "id",
+        "origin",
+        "kind"
+      ]
+    },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "LOAN",
+            "AUTO",
+            "MORTGAGE",
+            "INSTALLMENT",
+            "CARD"
+          ]
+        },
+        "bank": {
+          "type": "string",
+          "enum": [
+            "SBER",
+            "ALFA",
+            "LOKO",
+            "OZON"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/note"
+        },
+        "owner": {
+          "type": "string",
+          "enum": [
+            "Муж",
+            "Жена"
+          ]
+        },
+        "asOf": {
+          "$ref": "#/$defs/date"
+        },
+        "sourceId": {
+          "$ref": "#/$defs/id"
+        },
+        "opened": {
+          "$ref": "#/$defs/date"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ACTIVE",
+            "CLOSED",
+            "OVERDUE",
+            "RESTRUCTURED"
+          ]
+        },
+        "mask": {
+          "type": "string",
+          "pattern": "^[0-9]{4}$"
+        },
+        "values": {
+          "$ref": "#/$defs/values"
+        },
+        "note": {
+          "$ref": "#/$defs/note"
+        },
+        "fieldSources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "DOCUMENT",
+                  "SIGNED",
+                  "ISSUED",
+                  "EFFECTIVE",
+                  "END",
+                  "ORIGINAL_END",
+                  "FIRST",
+                  "DUE",
+                  "TIME",
+                  "MONTHS_COUNT",
+                  "DAY",
+                  "INITIAL",
+                  "ORIGINAL_LIMIT",
+                  "LIMIT",
+                  "AVAILABLE",
+                  "OWN",
+                  "PRINCIPAL",
+                  "TOTAL",
+                  "INTEREST",
+                  "FEES",
+                  "PENALTY",
+                  "CURRENT",
+                  "OVERDUE",
+                  "OVERDRAFT",
+                  "PURCHASES",
+                  "CASH",
+                  "TRANSFERS",
+                  "REFINANCE",
+                  "GRACED",
+                  "OUTSIDE",
+                  "RATE",
+                  "CASH_RATE",
+                  "TRANSFER_RATE",
+                  "APR",
+                  "APR_MAX",
+                  "APR_MONEY",
+                  "PAYMENT",
+                  "MINIMUM",
+                  "PAID",
+                  "MIN_BODY",
+                  "MIN_INTEREST",
+                  "STOP",
+                  "GRACE",
+                  "FULL",
+                  "FREE",
+                  "FEE_RATE",
+                  "FIXED",
+                  "FEE_MIN",
+                  "MIN_RATE",
+                  "FLOOR",
+                  "PERIOD_BODY",
+                  "PERIOD_INTEREST",
+                  "GRACE_DAYS",
+                  "POSTPONED",
+                  "HOLIDAY_START",
+                  "HOLIDAY_END"
+                ]
+              },
+              "sourceId": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            "required": [
+              "field",
+              "sourceId"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "remainingMonths": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1200
+        },
+        "overduePrincipal": {
+          "$ref": "#/$defs/money"
+        },
+        "overdueInterest": {
+          "$ref": "#/$defs/money"
+        },
+        "payoffDate": {
+          "$ref": "#/$defs/date"
+        },
+        "nextAmount": {
+          "$ref": "#/$defs/money"
+        },
+        "lastAmount": {
+          "$ref": "#/$defs/money"
+        },
+        "remainingMinimum": {
+          "$ref": "#/$defs/money"
+        },
+        "freeRemaining": {
+          "$ref": "#/$defs/money"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "ANNUITY",
+            "DIFFERENTIATED",
+            "INDIVIDUAL"
+          ]
+        },
+        "accrual": {
+          "type": "string",
+          "enum": [
+            "MONTHLY",
+            "ACTUAL",
+            "360",
+            "365",
+            "366"
+          ]
+        },
+        "rounding": {
+          "type": "string",
+          "enum": [
+            "HALF_UP",
+            "DAILY_HALF_UP"
+          ]
+        },
+        "allocation": {
+          "type": "string",
+          "enum": [
+            "CASH_FIRST",
+            "PURCHASES_FIRST"
+          ]
+        },
+        "commission": {
+          "type": "string",
+          "enum": [
+            "ON_ALL",
+            "ON_EXCESS"
+          ]
+        },
+        "schedule": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "coverage": {
+              "type": "string",
+              "enum": [
+                "FULL",
+                "PARTIAL"
+              ]
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/row"
+              },
+              "minItems": 1,
+              "maxItems": 600
+            }
+          },
+          "required": [
+            "id",
+            "coverage",
+            "rows"
+          ]
+        },
+        "grace": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grace"
+          },
+          "minItems": 0,
+          "maxItems": 50
+        },
+        "statements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/statement"
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "rates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "date": {
+                "$ref": "#/$defs/date"
+              },
+              "rate": {
+                "$ref": "#/$defs/rate"
+              },
+              "cashRate": {
+                "$ref": "#/$defs/rate"
+              },
+              "transferRate": {
+                "$ref": "#/$defs/rate"
+              }
+            },
+            "required": [
+              "date",
+              "rate"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "date": {
+                "$ref": "#/$defs/date"
+              },
+              "limit": {
+                "$ref": "#/$defs/money"
+              }
+            },
+            "required": [
+              "date",
+              "limit"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "date": {
+                "$ref": "#/$defs/date"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "EARLY",
+                  "MOVE",
+                  "HOLIDAY",
+                  "DEFERRAL",
+                  "RESTRUCTURE",
+                  "TERM",
+                  "PAYMENT"
+                ]
+              },
+              "end": {
+                "$ref": "#/$defs/date"
+              },
+              "amount": {
+                "$ref": "#/$defs/money"
+              },
+              "note": {
+                "$ref": "#/$defs/note"
+              }
+            },
+            "required": [
+              "id",
+              "date",
+              "kind"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "bank",
+        "name",
+        "owner",
+        "asOf",
+        "sourceId"
+      ]
+    }
+  }
+}

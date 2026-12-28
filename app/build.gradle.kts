@@ -110,8 +110,8 @@ android {
         applicationId = "ru.balance"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.4.4"
+        versionCode = 21
+        versionName = "1.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -147,8 +147,6 @@ tasks.matching { it.name in setOf("preReleaseBuild", "packageRelease", "packageR
     dependsOn(verifyFamilyRelease)
 }
 dependencies {
-    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
-    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0@aar")
     testImplementation(platform(libs.bom))
     testImplementation(libs.composeTest)
     testImplementation(libs.robolectric)

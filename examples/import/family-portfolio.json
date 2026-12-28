@@ -1,0 +1,248 @@
+{
+  "format": "Balance Import",
+  "version": 1,
+  "importId": "sample-family-portfolio",
+  "generatedAt": "2025-02-01T10:00:00+03:00",
+  "currency": "RUB",
+  "asOf": "2025-01-31",
+  "sources": [
+    {
+      "id": "bank",
+      "kind": "STATEMENT",
+      "origin": "BANK_REPORTED",
+      "date": "2025-01-31"
+    }
+  ],
+  "products": [
+    {
+      "id": "husband-consumer",
+      "name": "Потребительский",
+      "bank": "SBER",
+      "type": "LOAN",
+      "owner": "Муж",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "INITIAL": 100000000,
+        "PRINCIPAL": 63000000,
+        "TOTAL": 63000000,
+        "RATE": "12.00",
+        "APR": "13.1245",
+        "PAYMENT": 2200000,
+        "DUE": "2025-02-15",
+        "ISSUED": "2023-02-15",
+        "DAY": 15
+      },
+      "method": "ANNUITY",
+      "accrual": "MONTHLY",
+      "opened": "2023-02-15",
+      "status": "ACTIVE",
+      "mask": "4321"
+    },
+    {
+      "id": "wife-auto",
+      "name": "Автокредит",
+      "bank": "LOKO",
+      "type": "AUTO",
+      "owner": "Жена",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 3000000,
+        "RATE": "12",
+        "INITIAL": 140000000
+      },
+      "method": "INDIVIDUAL",
+      "schedule": {
+        "id": "auto-plan",
+        "coverage": "FULL",
+        "rows": [
+          {
+            "id": "row-1",
+            "number": 1,
+            "date": "2025-02-14",
+            "amount": 2020000,
+            "principal": 1990000,
+            "interest": 30000,
+            "status": "PLANNED",
+            "origin": "DOCUMENTED"
+          },
+          {
+            "id": "row-2",
+            "number": 2,
+            "date": "2025-03-19",
+            "amount": 1020100,
+            "principal": 1010000,
+            "interest": 10100,
+            "status": "PLANNED",
+            "origin": "DOCUMENTED"
+          }
+        ]
+      },
+      "lastAmount": 1020100
+    },
+    {
+      "id": "wife-sber",
+      "name": "СберКарта",
+      "bank": "SBER",
+      "type": "CARD",
+      "owner": "Жена",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 1100000,
+        "TOTAL": 1105000,
+        "INTEREST": 5000,
+        "LIMIT": 1000000,
+        "AVAILABLE": 0,
+        "MINIMUM": 80000,
+        "PAID": 30000,
+        "DUE": "2025-02-10",
+        "GRACE": 900000,
+        "RATE": "25.9"
+      },
+      "grace": [
+        {
+          "id": "jan",
+          "end": "2025-02-24",
+          "amount": 900000,
+          "type": "PURCHASES"
+        }
+      ],
+      "remainingMinimum": 50000
+    },
+    {
+      "id": "husband-alfa",
+      "name": "Две льготы",
+      "bank": "ALFA",
+      "type": "CARD",
+      "owner": "Муж",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 400000,
+        "LIMIT": 2500000,
+        "AVAILABLE": 1900000,
+        "MINIMUM": 20000,
+        "DUE": "2025-02-10"
+      },
+      "grace": [
+        {
+          "id": "a",
+          "end": "2025-02-18",
+          "amount": 120000,
+          "type": "PURCHASES"
+        },
+        {
+          "id": "b",
+          "end": "2025-03-20",
+          "amount": 280000,
+          "type": "PURCHASES"
+        }
+      ],
+      "statements": [
+        {
+          "id": "dec",
+          "date": "2024-12-31",
+          "start": "2024-12-01",
+          "end": "2024-12-31"
+        },
+        {
+          "id": "jan",
+          "date": "2025-01-31",
+          "start": "2025-01-01",
+          "end": "2025-01-31"
+        }
+      ]
+    },
+    {
+      "id": "wife-ozon",
+      "name": "Кредитка",
+      "bank": "OZON",
+      "type": "CARD",
+      "owner": "Жена",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 410000,
+        "PURCHASES": 250000,
+        "CASH": 100000,
+        "TRANSFERS": 60000,
+        "GRACED": 200000,
+        "OUTSIDE": 210000,
+        "LIMIT": 2000000,
+        "AVAILABLE": 1400000,
+        "RATE": "29",
+        "CASH_RATE": "39",
+        "TRANSFER_RATE": "45",
+        "FREE": 500000,
+        "FEE_RATE": "3",
+        "FIXED": 10000
+      },
+      "commission": "ON_EXCESS",
+      "allocation": "CASH_FIRST"
+    },
+    {
+      "id": "husband-split",
+      "name": "Рассрочка",
+      "bank": "OZON",
+      "type": "INSTALLMENT",
+      "owner": "Муж",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 300000,
+        "PAYMENT": 100000,
+        "RATE": "0",
+        "DUE": "2025-02-20"
+      }
+    },
+    {
+      "id": "wife-home",
+      "name": "Ипотека",
+      "bank": "SBER",
+      "type": "MORTGAGE",
+      "owner": "Жена",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 255000000,
+        "RATE": "8.5",
+        "PAYMENT": 2550000,
+        "DUE": "2025-02-21"
+      },
+      "rates": [
+        {
+          "date": "2023-02-01",
+          "rate": "9"
+        },
+        {
+          "date": "2025-01-01",
+          "rate": "8.5"
+        },
+        {
+          "date": "2025-03-01",
+          "rate": "8.25"
+        }
+      ],
+      "accrual": "365",
+      "rounding": "HALF_UP"
+    }
+  ],
+  "operations": [
+    {
+      "id": "past",
+      "productId": "husband-consumer",
+      "kind": "PAYMENT",
+      "date": "2025-01-15",
+      "amount": 2200000
+    },
+    {
+      "id": "purchase",
+      "productId": "husband-alfa",
+      "kind": "EXPENSE",
+      "date": "2025-02-01",
+      "amount": 12550
+    }
+  ]
+}

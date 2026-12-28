@@ -53,7 +53,7 @@ fun Book.review(card: Debt, period: CardPeriod, excluded: Set<String> = graceExc
     var balance = (state?.principal ?: state?.total ?: card.opening)
     val rows = mutableListOf<ReviewLine>()
     val start = period.start.toString()
-    active.filter { it.debtId == card.id && it.date > state?.day.orEmpty() && it.date <= end }.sortedBy { it.date }.forEach { e ->
+    active.filter { it.debtId == card.id && afterCutoff(it,state?.day) && it.date <= end }.sortedBy { it.date }.forEach { e ->
         val before = balance.coerceAtLeast(0)
         balance = Math.addExact(balance, e.debtDelta)
         if (e.date < start || e.kind == Kind.PAYMENT) return@forEach

@@ -22,6 +22,28 @@ try {
         await db.exec(readFileSync(root + file, "utf8"))
         console.log("Пройдено", file)
     }
+    // Дополнительная проверка сериализованной синтетической книги из :domain:test.
+    if (process.env.BALANCE_TEST_FIXTURE) {
+        const fixture = JSON.parse(readFileSync(process.env.BALANCE_TEST_FIXTURE, "utf8"))
+        await db.query("select set_config('test.fixture', $1, false)", [JSON.stringify(fixture)])
+        await db.exec(`
+            begin;
+            do $$
+            declare h uuid:=gen_random_uuid(); w uuid:=gen_random_uuid(); f uuid;
+                    payload jsonb:=current_setting('test.fixture')::jsonb;
+            begin
+                insert into auth.users(id) values(h),(w);
+                f:=balance_private.bootstrap(h,w);
+                perform set_config('request.jwt.claim.sub',h::text,true);
+                set local role authenticated;
+                perform public.save_book(f,gen_random_uuid(),0,payload);
+                perform set_config('request.jwt.claim.sub',w::text,true);
+                if (public.read_book(f)->'book') is distinct from payload then raise exception 'round trip'; end if;
+            end $$;
+            rollback;
+        `)
+        console.log("Пройден обмен Balance Import между участниками")
+    }
     // Изолированный снимок каталога PostgreSQL, включая книгу, тему и квитанции.
     await db.exec(`
         do $$

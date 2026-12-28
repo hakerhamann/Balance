@@ -42,14 +42,14 @@ class Dues internal constructor(private val debt: Debt, payments: List<Entry>,
 
 internal fun Book.dues(debt: Debt): Dues {
     val state = snapshot(debt.id)?.data
-    val payments = regularPayments[debt.id].orEmpty().filter { it.date > state?.day.orEmpty() }
+    val payments = regularPayments[debt.id].orEmpty().filter { afterCutoff(it,state?.day) }
     val start = fact(debt.id,Field.HOLIDAY_START)
     val end = fact(debt.id,Field.HOLIDAY_END)
     val holiday = if (start!=null && end!=null) start..end else null
-    if (!debt.card || payments.isEmpty()) return Dues(debt, payments,points=points(debt.id),since=state?.day,holiday=holiday)
+    if (!debt.card || payments.isEmpty()) return Dues(debt, payments,points=activePoints(debt),since=state?.day,holiday=holiday)
     val cash = mutableMapOf<String, Long>()
     splitBalance(debt, "9999-12-31", { entry, amount -> cash[entry.id] = amount }) { _, _ -> }
-    return Dues(debt, payments, cash,points(debt.id),state?.day,holiday)
+    return Dues(debt, payments, cash,activePoints(debt),state?.day,holiday)
 }
 
 /** Будущие проводки не меняют расчёт на выбранный день. */
@@ -57,7 +57,7 @@ internal fun Book.at(day: LocalDate): Book {
     val end = day.toString()
     val history = bankHistory.mapValues { (_,v) -> v.filter { it.data.day.orEmpty() <= end } }
     return if (lastEntryDate <= end && history == bankHistory) this
-        else copy(entries = entries.filter { it.date <= end }, bankHistory=history)
+        else copy(entries = entries.filter { it.date <= end }, bankHistory=history, imports=imports.filter { it.product.str("asOf")!!<=end })
 }
 
 fun Book.withOrder(ids: List<String>): Book {

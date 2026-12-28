@@ -1,0 +1,61 @@
+{
+  "format": "Balance Import",
+  "version": 1,
+  "importId": "sample-auto-loan",
+  "generatedAt": "2025-02-01T10:00:00+03:00",
+  "currency": "RUB",
+  "asOf": "2025-01-31",
+  "sources": [
+    {
+      "id": "bank",
+      "kind": "STATEMENT",
+      "origin": "BANK_REPORTED",
+      "date": "2025-01-31"
+    }
+  ],
+  "products": [
+    {
+      "id": "wife-auto",
+      "name": "Автокредит",
+      "bank": "LOKO",
+      "type": "AUTO",
+      "owner": "Жена",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 3000000,
+        "RATE": "12",
+        "INITIAL": 140000000
+      },
+      "method": "INDIVIDUAL",
+      "schedule": {
+        "id": "auto-plan",
+        "coverage": "FULL",
+        "rows": [
+          {
+            "id": "row-1",
+            "number": 1,
+            "date": "2025-02-14",
+            "amount": 2020000,
+            "principal": 1990000,
+            "interest": 30000,
+            "status": "PLANNED",
+            "origin": "DOCUMENTED"
+          },
+          {
+            "id": "row-2",
+            "number": 2,
+            "date": "2025-03-19",
+            "amount": 1020100,
+            "principal": 1010000,
+            "interest": 10100,
+            "status": "PLANNED",
+            "origin": "DOCUMENTED"
+          }
+        ]
+      },
+      "lastAmount": 1020100
+    }
+  ],
+  "operations": []
+}

@@ -17,7 +17,7 @@ fun Book.graceLines(card: Debt, today: LocalDate): List<GraceLine> {
     val imported = observations(card.id).lastOrNull { it.data.windows.isNotEmpty() && it.data.day.orEmpty() <= today.toString() }?.data
     if (imported != null) {
         var credit = active.filter { it.debtId==card.id && it.kind==Kind.PAYMENT &&
-            it.date > (imported.day ?: snapshot?.day.orEmpty()) && it.date <= today.toString() }.map { it.amount-it.interest }.total()
+            afterCutoff(it,imported.day ?: snapshot?.day) && it.date <= today.toString() }.map { it.amount-it.interest }.total()
         return imported.windows.filter { it.amount!=null }.sortedBy { it.end }.map { w ->
             val used = minOf(credit,w.amount!!)
             credit -= used

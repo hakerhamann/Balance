@@ -1,0 +1,49 @@
+{
+  "format": "Balance Import",
+  "version": 1,
+  "importId": "sample-credit-card",
+  "generatedAt": "2025-02-01T10:00:00+03:00",
+  "currency": "RUB",
+  "asOf": "2025-01-31",
+  "sources": [
+    {
+      "id": "bank",
+      "kind": "STATEMENT",
+      "origin": "BANK_REPORTED",
+      "date": "2025-01-31"
+    }
+  ],
+  "products": [
+    {
+      "id": "wife-sber",
+      "name": "СберКарта",
+      "bank": "SBER",
+      "type": "CARD",
+      "owner": "Жена",
+      "asOf": "2025-01-31",
+      "sourceId": "bank",
+      "values": {
+        "PRINCIPAL": 1100000,
+        "TOTAL": 1105000,
+        "INTEREST": 5000,
+        "LIMIT": 1000000,
+        "AVAILABLE": 0,
+        "MINIMUM": 80000,
+        "PAID": 30000,
+        "DUE": "2025-02-10",
+        "GRACE": 900000,
+        "RATE": "25.9"
+      },
+      "grace": [
+        {
+          "id": "jan",
+          "end": "2025-02-24",
+          "amount": 900000,
+          "type": "PURCHASES"
+        }
+      ],
+      "remainingMinimum": 50000
+    }
+  ],
+  "operations": []
+}

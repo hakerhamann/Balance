@@ -106,17 +106,19 @@ internal fun Context.deliverReminder(now: LocalDateTime) {
 class ReminderWorker internal constructor(
     context: Context, params: WorkerParameters,
     private val now: () -> LocalDateTime,
-    private val load: suspend () -> Book
+    private val load: suspend () -> Book?
 ) : CoroutineWorker(context, params) {
     constructor(context: Context, params: WorkerParameters) : this(context, params,
-        { LocalDateTime.now() }, { (context.applicationContext as BalanceApp).local.open("personal").book })
+        { LocalDateTime.now() }, {
+            val app = context.applicationContext as BalanceApp
+            if (BuildConfig.DEVICE_LOGIN) app.cloud.reminderBook() else app.local.open("personal").book
+        })
 
     override suspend fun doWork(): Result {
-        if (BuildConfig.DEVICE_LOGIN) return Result.success()
         val app = applicationContext as BalanceApp
         return try {
             val started = now()
-            if (app.ready(started) && load().needsReminder(started.toLocalDate())) {
+            if (app.ready(started) && load()?.needsReminder(started.toLocalDate()) == true) {
                 val finished = now()
                 if (finished.toLocalDate() == started.toLocalDate()) app.deliverReminder(finished)
             }
@@ -155,7 +157,7 @@ internal fun ReminderOptions() {
     }
     Panel {
         Title("Напоминания на телефоне")
-        Text("Платежи, плановые расходы и окончание льготы сегодня или завтра. Только для личной книги.")
+        Text("Платежи, плановые расходы и окончание льготы сегодня или завтра.")
         Caption("Также предупредим о перерасходе и риске нехватки денег. Не чаще раза в день до 21:00. Android может задержать доставку.")
         val hours = listOf(8, 10, 12, 15, 18)
         val hour = hours[chips(hours.map { "С $it:00" }, hours.indexOf(context.reminders.getInt("hour", 8)))]

@@ -1,8 +1,6 @@
 package ru.balance.domain
 
 import java.time.LocalDate
-import java.time.YearMonth
-import java.util.UUID
 import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import ru.balance.domain.Field.*
@@ -58,10 +56,6 @@ enum class WindowType { PURCHASES, REFINANCE, OTHER }
     val principal: Long? get() = amount(PRINCIPAL) ?: amount(GRACED)?.let { x -> amount(OUTSIDE)?.let { Math.addExact(x,it) } }
     val charges: Long get() = listOf(INTEREST,FEES,PENALTY).mapNotNull(::amount).total()
     val total: Long? get() = amount(TOTAL) ?: principal?.let { Math.addExact(it,charges) }
-    val fingerprint get() = digest(listOf(bank,product,values.toSortedMap().mapValues { (field,value) ->
-        if (field.unit in listOf(UnitType.DATE,UnitType.TIME)) value else value.replace(',','.').toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: value
-    },tokens.toSortedMap(),masks.sorted(),
-        windows,points,rules.sorted()).joinToString("|"))
     fun errors(): List<String> = buildList {
         values.forEach { (key,value) ->
             val ok = when (key.unit) {
@@ -75,8 +69,9 @@ enum class WindowType { PURCHASES, REFINANCE, OTHER }
             if (!ok) add("Проверьте поле «${key.label}»")
         }
         if (isNotEmpty()) return@buildList
-        if (principal != null && amount(TOTAL) != null && amount(INTEREST) != null &&
-            Math.addExact(principal!!,charges) != total) add("Тело и начисления не совпадают с итогом")
+        if (principal != null && amount(TOTAL) != null &&
+            (Math.addExact(principal!!,charges) > total!! ||
+                listOf(INTEREST,FEES,PENALTY).all { it in values } && Math.addExact(principal!!,charges) != total)) add("Тело и начисления не совпадают с итогом")
         if (principal != null && total!! < principal!!) add("Итог меньше основного долга")
         fun sum(first: Field,second: Field,target: Field) {
             val x = amount(first) ?: return
@@ -120,8 +115,6 @@ internal fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest
 
 @Serializable data class Observation(val data: BankData, val batch: String, val revision: Long,
     val importedAt: Long, val calculated: Long?, val original: Boolean = false)
-data class Proposal(val data: BankData, val owner: String, val link: String? = null,
-    val verified: Boolean = false, val warnings: List<String> = emptyList(), val group: String? = null)
 data class Applied(val book: Book, val created: Int, val updated: Int, val skipped: Int)
 
 fun Book.observations(id: String) = bankHistory[id].orEmpty()
@@ -129,7 +122,7 @@ fun Book.observations(id: String) = bankHistory[id].orEmpty()
 fun Book.snapshot(id: String, through: String = "9999-12-31"): Observation? {
     val rows = observations(id)
     val latest = rows.lastOrNull { it.data.total != null && it.data.day!! <= through } ?: return null
-    if (rows.size == 1) return latest
+    if (rows.size == 1 || imports.any { it.debtId == id && it.batch == latest.batch }) return latest
     var data = latest.data
     for (row in rows.asReversed()) {
         val old = row.data
@@ -144,7 +137,27 @@ fun Book.snapshot(id: String, through: String = "9999-12-31"): Observation? {
     return latest.copy(data=data)
 }
 fun Book.fact(id: String, field: Field) = observations(id).asReversed().firstNotNullOfOrNull { it.data[field] }
-fun Book.points(id: String) = observations(id).flatMap { it.data.points }.associateBy { it.date }.values.sortedBy { it.date }
+fun Book.points(id: String): List<Point> {
+    val versions = imports.filter { it.debtId==id }
+    val latest = versions.lastOrNull { "schedule" in it.product }
+    val legacy = observations(id).flatMap { it.data.points }.associateBy { it.date }.values
+    val plan = (latest?.schedule ?: legacy).associateBy { it.date }.toMutableMap()
+    val state = snapshot(id)?.data ?: return plan.values.sortedBy { it.date }
+    val due = state[DUE]
+    val last = versions.asReversed().firstOrNull { it.product.str("asOf")==state.day &&
+        it.product.num("nextAmount")!=null }?.product
+    if (due!=null) last?.num("nextAmount")?.takeIf { it>0 }?.let { plan.putIfAbsent(due,Point(due,it)) }
+    val end = state[END]
+    if (end!=null) versions.asReversed().firstNotNullOfOrNull { it.product.num("lastAmount") }?.takeIf { it>0 }?.let { plan.putIfAbsent(end,Point(end,it)) }
+    return plan.values.sortedBy { it.date }
+}
+
+internal fun Book.activePoints(debt: Debt): List<Point> {
+    val day = snapshot(debt.id)?.data?.day
+    val early = active.any { it.debtId==debt.id && it.id.startsWith("early|") && afterCutoff(it,day) }
+    return if (early && debt.id in bankHistory) emptyList() else points(debt.id)
+}
+
 fun Book.rateKnown(debt: Debt) = debt.rate >= 0
 fun Book.canForecast(debt: Debt): Boolean {
     val data = snapshot(debt.id)?.data ?: return true
@@ -152,108 +165,11 @@ fun Book.canForecast(debt: Debt): Boolean {
         data.charges == 0L && data.total == data.principal &&
         (!debt.card || (data.amount(PURCHASES)!=null && (data.amount(CASH) ?: 0L)+data.amount(PURCHASES)!! == data.principal &&
             (data.amount(CASH)==null || debt.cashRate!=null) && data[GRACED]==null && data.windows.isEmpty() && data.amount(MINIMUM)!=null)) &&
-        observations(debt.id).none { Rule.DEFERRED in it.data.rules || Rule.DIFFERENTIATED in it.data.rules }
+        Rule.DEFERRED !in data.rules && Rule.DIFFERENTIATED !in data.rules
 }
 const val UNKNOWN_DATE = "2500-12-31"
 
-fun Book.matches(data: BankData, owner: String) = debts.filter { d ->
-    d.bank == data.bank.title && d.type == data.product.title && d.owner == owner &&
-        observations(d.id).any { row -> data.tokens.any { (key,v) -> row.data.tokens[key] == v } }
-}
-
 class ImportConflict(message: String) : IllegalArgumentException(message)
-private inline fun checkImport(ok: Boolean, reason: () -> String) {
-    if (!ok) throw ImportConflict(reason())
-}
-
-fun Book.applyBank(batch: List<Proposal>, revision: Long, now: Long = System.currentTimeMillis()): Applied {
-    require(batch.size in 1..60)
-    var result = this
-    val batchId = UUID.randomUUID().toString()
-    var created = 0
-    var updated = 0
-    var skipped = 0
-    val groups=mutableMapOf<String,String>()
-    for (p in batch.sortedByDescending { it.data.total!=null }) {
-        val x = p.data
-        checkImport(p.owner in members && x.bank != Bank.OTHER) { "Уточните банк и владельца" }
-        checkImport(x.errors().isEmpty()) { x.errors().joinToString() }
-        checkImport(p.warnings.isEmpty() || p.verified) { "Подтвердите замечания" }
-        val existing = result.matches(x,p.owner)
-        checkImport(existing.size <= 1) { "Несколько договоров совпали" }
-        val grouped = p.group?.let(groups::get)
-        require(grouped==null || p.link==null || p.link==grouped)
-        val target = (grouped ?: p.link)?.let { id -> result.debts.single { it.id == id } } ?: existing.singleOrNull()
-        checkImport(existing.isEmpty() || existing.single() == target) { "Договор уже связан с другим долгом" }
-        val id = target?.id ?: UUID.randomUUID().toString()
-        p.group?.let { groups[it]=id }
-        val rows = result.observations(id)
-        val previous = result.snapshot(id)?.data
-        if (target != null) {
-            checkImport(target.type==x.product.title && target.owner in listOf("",p.owner) &&
-                (target.bank.isBlank() || target.bank == x.bank.title || rows.isEmpty() && p.verified)) { "Проверьте владельца, тип и банк" }
-            checkImport(rows.none { r -> x.tokens.any { (k,v) -> r.data.tokens[k]?.let { it != v } == true } }) { "Разные договоры" }
-        }
-        if (rows.any { it.data.fingerprint == x.fingerprint } ||
-            x.tokens.isEmpty() && result.debts.any { d -> d.owner == p.owner && result.observations(d.id).any { it.data.fingerprint == x.fingerprint } }) {
-            skipped++
-            continue
-        }
-        if (target == null && (x.tokens.isEmpty() || result.debts.any { it.bank == x.bank.title && it.owner == p.owner && it.card == (x.product==Product.CARD) }))
-            checkImport(p.verified) { "Уточните, новый ли это договор" }
-        require(x.values.isNotEmpty() || x.points.isNotEmpty() || x.windows.isNotEmpty() || x.rules.isNotEmpty())
-        val day = x.day
-        val cutoff = day ?: x[EFFECTIVE] ?: x[SIGNED]
-        if (x.total != null) {
-            checkImport(day != null && day <= LocalDate.now().toString()) { "Укажите дату состояния не позже сегодня" }
-            if (previous != null && requireNotNull(day) < previous.day!!) { skipped++; continue }
-        }
-        val prior = if (target != null && day != null && x.total != null)
-            result.at(LocalDate.parse(day)).liability(target) else null
-        val changedSplit = previous != null && previous.day == day &&
-            listOf(PRINCIPAL,GRACED,OUTSIDE,CASH,PURCHASES,INTEREST,FEES,PENALTY).any {
-                x[it]!=null && previous[it]!=null && x.amount(it)!=previous.amount(it)
-            }
-        if (prior != null && (changedSplit || prior != x.total || result.active.any { it.debtId == id && it.date == day }))
-            checkImport(p.verified) { "Подтвердите сверку на конец дня" }
-        val termsDate=rows.filter { it.data[RATE]!=null || it.data[LIMIT]!=null }.maxOfOrNull {
-            it.data[EFFECTIVE] ?: it.data.day ?: it.data[SIGNED].orEmpty()
-        }.orEmpty()
-        val historical = target != null && (cutoff != null && cutoff < maxOf(termsDate,previous?.day.orEmpty()) ||
-            x.source == Source.CONTRACT && x[EFFECTIVE] == null)
-        fun value(key: Field) = x.amount(key)?.takeUnless {
-            (historical && (result.fact(id,key)!=null || target!=null && rows.isEmpty())) ||
-            (x[EFFECTIVE]?.let { it>LocalDate.now().toString() } == true)
-        }
-        if (target!=null && !historical && listOf(RATE,LIMIT,CASH_RATE,PAYMENT).any {
-            x[it]!=null && result.fact(id,it)!=null && result.fact(id,it)!=x[it]
-        }) checkImport(p.verified) { "Подтвердите изменение условий" }
-        val card = x.product == Product.CARD
-        val initial = target?.initial?.takeIf { it>0 } ?: value(INITIAL) ?: value(ORIGINAL_LIMIT) ?: 0L
-        val limit = value(LIMIT) ?: target?.limit ?: 0L
-        if (target == null) checkImport(x.total != null) { "Добавьте экран с остатком на дату" }
-        val rate = value(RATE)?.toInt() ?: target?.rate ?: -1
-        val due = x[DUE]?.takeUnless { historical && target?.due!=UNKNOWN_DATE }
-            ?: target?.due?.takeIf { it!=UNKNOWN_DATE }
-            ?: x.points.filter { !it.paid && it.date >= (day ?: previous?.day.orEmpty()) }.minOfOrNull { it.date }
-            ?: UNKNOWN_DATE
-        val payment = if (card) x.amount(MINIMUM) ?: if (Rule.NOT_BILLED in x.rules) 0L else target?.payment ?: 0L
-            else value(PAYMENT) ?: target?.payment ?: 0L
-        val debt = Debt(target?.name ?: x.bank.title+" · "+x.product.title,initial,target?.opening ?: 0L,
-            rate,payment,due,x.product.title,x.bank.title,p.owner,limit,id=id,
-            cashRate=value(CASH_RATE)?.toInt() ?: target?.cashRate)
-        val next = if (target == null) debt else target.copy(bank=debt.bank,owner=p.owner,rate=rate,initial=initial,
-            cashRate=debt.cashRate,limit=limit,payment=payment,due=due)
-        val row = Observation(x,batchId,revision,now,prior,target==null)
-        val history = result.bankHistory + (id to (rows + row))
-        result = result.copy(bankHistory=history,
-            debts=if (target == null) result.debts + next else result.debts.map { if(it.id==id) next else it },
-            priorTerms=if (target!=null && target!=next) result.priorTerms+target else result.priorTerms,
-            debtStarts=if (target==null) result.debtStarts + (id to day!!) else result.debtStarts)
-        if (target == null) created++ else updated++
-    }
-    return Applied(result.checked(),created,updated,skipped)
-}
 
 internal fun Book.validateBank() {
     bankHistory.forEach { (id,rows) ->
@@ -264,7 +180,7 @@ internal fun Book.validateBank() {
             require(x.errors().isEmpty() && x.tokens.all { it.key in listOf("contract","uid","account") && it.value.matches(Regex("[0-9a-f]{64}")) })
             require(x.masks.all { it.matches(Regex("[0-9]{4}")) } && x.masks.size<=30)
             require(x.total == null || x.day != null)
-            require(x.product.title==debt.type && x.bank.title==debt.bank && x.bank!=Bank.OTHER)
+            require((x.product.title==debt.type || x.product==Product.LOAN && debt.type in listOf("Ипотека","Рассрочка")) && x.bank.title==debt.bank && x.bank!=Bank.OTHER)
             require(x.evidence.keys.all { it in x.values || x.evidence[it]?.corrected==true })
             require(x[HOLIDAY_START]==null || x[HOLIDAY_END]==null || x[HOLIDAY_START]!!<=x[HOLIDAY_END]!!)
             require(x.points.all { point -> listOfNotNull(point.amount,point.principal,point.interest,point.fee,point.balance).all { it in 0..999999999999999L } })

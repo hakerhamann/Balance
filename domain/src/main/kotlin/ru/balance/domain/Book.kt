@@ -136,7 +136,10 @@ data class Book(
     val graceExcluded: Set<String> = emptySet(),
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
-    val bankHistory: Map<String,List<Observation>> = emptyMap()
+    val bankHistory: Map<String,List<Observation>> = emptyMap(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val imports: List<ImportRecord> = emptyList()
 ) {
     init {
         require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }
@@ -172,18 +175,24 @@ data class Book(
             return Math.addExact(debt.opening, movements.second[debt.id] ?: 0L)
         val state = snapshot(debt.id,through)?.data
         val base = (state?.principal ?: state?.total ?: debt.opening)
-        return active.filter { it.debtId == debt.id && it.date > state?.day.orEmpty() && it.date <= through }
+        return active.filter { it.debtId == debt.id && afterCutoff(it,state?.day) && it.date <= through }
             .fold(base) { sum,e -> Math.addExact(sum,e.debtDelta) }
     }
     fun liability(debt: Debt): Long {
         val x = snapshot(debt.id)?.data ?: return remaining(debt)
         val interest = x.total!! - (x.principal ?: x.total!!)
-        val paid = active.filter { it.debtId == debt.id && it.date > x.day!! }.map { it.interest }.total()
+        val paid = active.filter { it.debtId == debt.id && afterCutoff(it,x.day) }.map { it.interest }.total()
         return Math.addExact(remaining(debt),(interest-paid).coerceAtLeast(0))
     }
 
     fun remaining(debt: Debt) = outstanding(debt).coerceAtLeast(0L)
-    fun availableCredit(debt: Debt) = (debt.limit - remaining(debt)).coerceAtLeast(0L)
+    fun availableCredit(debt: Debt): Long {
+        val x = snapshot(debt.id)?.data
+        val available = x?.amount(Field.AVAILABLE)
+        return if (available != null && x.principal != null)
+            (available + x.principal!! - remaining(debt)).coerceAtLeast(0L)
+        else (debt.limit - remaining(debt)).coerceAtLeast(0L)
+    }
     fun ownOnCard(debt: Debt) = if (debt.card) Math.addExact(snapshot(debt.id)?.data?.amount(Field.OWN) ?: 0L,
         Math.negateExact(outstanding(debt).coerceAtMost(0L))) else 0L
     val cash get() = Math.addExact(accounts.map(::balance).total(), debts.map(::ownOnCard).total())
@@ -215,8 +224,7 @@ data class Book(
         if (kind in listOf(Kind.EXPENSE,Kind.WITHDRAWAL) && debtId in bankHistory) {
             val card = debts.single { it.id==debtId }
             val state = snapshot(debtId)?.data
-            if (state!=null && date > state.day!!) require(card.limit>0 && state.principal!=null &&
-                Math.addExact(outstanding(card),amount)<=card.limit) { "Недостаточно подтверждённого лимита" }
+            if (state!=null && afterCutoff(entry,state.day)) require(state.principal!=null && amount <= availableCredit(card)) { "Недостаточно подтверждённого лимита" }
         }
         if (cardPurchase) {
             require(accountId.isEmpty() && debts.any { it.id == debtId && it.card }) { "Выберите кредитную карту" }
@@ -246,6 +254,9 @@ data class Book(
         }
         if (graceExcluded.isNotEmpty()) require(entries.filter { it.kind == Kind.EXPENSE && it.debtId.isNotBlank() }
             .map { it.id }.toSet().containsAll(graceExcluded))
+        require(imports.all { record ->
+            observations(record.debtId).any { it.batch==record.batch }
+        }) { "Нарушена связь истории импорта" }
         validateBank()
         validateUpdates()
         validatePlans()
@@ -264,7 +275,9 @@ data class Book(
                 val initial = x?.principal ?: x?.total ?: 0L
                 val cap = if (x != null && (debt.limit == 0L || x.principal == null)) initial
                     else Math.addExact(debt.limit,x?.amount(Field.OVERDRAFT) ?: 0L)
-                require(value <= cap) { "Превышен кредитный лимит" }
+                val reported = x?.amount(Field.AVAILABLE)
+                val ceiling = if (reported != null) Math.addExact(initial,reported) else maxOf(cap,initial)
+                require(value <= ceiling) { "Превышен кредитный лимит" }
             } else require(value >= 0L) { "Платёж больше остатка долга" }
         }
         cash // проверка переполнения до сохранения

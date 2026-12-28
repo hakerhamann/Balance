@@ -3,303 +3,26 @@ package ru.balance
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import kotlinx.coroutines.*
 import ru.balance.domain.*
 import ru.balance.storage.Document
-import java.time.LocalDate
-
-internal data class ReviewItem(val proposal: Proposal)
-internal class Attachment(val label:String,val hash:String,val pages:List<Page>)
-internal class Imports(private val context: Context, private val scope: CoroutineScope) {
-    var selection by mutableStateOf<BankSelection?>(null)
-    var incoming by mutableStateOf<List<Input>>(emptyList())
-    var items by mutableStateOf<List<ReviewItem>>(emptyList())
-    var problems by mutableStateOf<List<String>>(emptyList())
-    var progress by mutableStateOf("")
-    var base by mutableStateOf<Document?>(null)
-    var undo by mutableStateOf<Pair<Document,Document>?>(null)
-    var message by mutableStateOf("")
-    private var job: Job?=null
-    private var generation=0
-    var bank by mutableStateOf<Bank?>(null)
-    var attachments by mutableStateOf<List<Attachment>>(emptyList())
-    var sharedInputs by mutableStateOf<List<Input>>(emptyList())
-    var draftLink by mutableStateOf<String?>(null)
-    var draftSpace by mutableStateOf<String?>(null)
-    var textDraft by mutableStateOf<String?>(null)
-
-    fun recognize(doc:Document, link:String?) {
-        val selected=bank ?: return
-        if (progress.isNotEmpty() || base!=doc || attachments.isEmpty() || draftLink!=link) return
-        val pages=attachments.flatMap { it.pages }.mapIndexed { i,page -> page.copy(number=i+1) }
-        val prefix=if (doc.shared) doc.space.substringBefore(":device:").substringAfterLast(':') else doc.space
-        val token=++generation
-        progress="Распознаём один продукт…"
-        message=""
-        job=scope.launch {
-            try {
-                val c=withContext(Dispatchers.Default) { BankParser.single(selected,pages,prefix) }
-                val target=doc.book.debts.find { it.id==link }
-                val owner=target?.owner?.takeIf { it in doc.book.members } ?: doc.book.members.singleOrNull().orEmpty()
-                items=listOf(ReviewItem(Proposal(c.data,owner,link,warnings=c.warnings)))
-            } catch(e:CancellationException) { throw e }
-            catch(e:ImportConflict) { message=e.message.orEmpty() }
-            catch(_:Exception) { message="Не удалось распознать продукт. Проверьте банк и добавьте сведения о долге." }
-            finally { if(token==generation) progress="" }
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    fun receive(intent: Intent) {
-        if (intent.action !in listOf(Intent.ACTION_SEND,Intent.ACTION_SEND_MULTIPLE)) return
-        incoming = runCatching {
-            val uris=linkedSetOf<Uri>()
-            intent.clipData?.let { clip ->
-                require(clip.itemCount<=MAX_FILES)
-                repeat(clip.itemCount) { clip.getItemAt(it).uri?.let(uris::add) }
-            }
-            if (intent.action==Intent.ACTION_SEND) intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let(uris::add)
-            else intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let(uris::addAll)
-            require(uris.size<=MAX_FILES && uris.all { it.scheme=="content" })
-            if (uris.isEmpty()) listOf(Input(text=requireNotNull(intent.getStringExtra(Intent.EXTRA_TEXT)).also { require(it.length<=350000) }))
-            else uris.map { Input(it) }
-        }.getOrElse { listOf(Input()) }
-    }
-    fun clear(all: Boolean=false) {
-        generation++
-        job?.cancel()
-        job=null
-        bank=null
-        attachments=emptyList()
-        sharedInputs=emptyList()
-        textDraft=null
-        draftSpace=null
-        draftLink=null
-        progress=""
-        problems=emptyList()
-        items=emptyList()
-        base=null
-        message=""
-        selection=null
-        incoming=emptyList()
-        if (all) undo=null
-    }
-    fun load(doc: Document, inputs: List<Input>, password: String, link: String?) {
-        if (bank==null || progress.isNotEmpty() || inputs.isEmpty() || items.isNotEmpty()) return
-        if (draftSpace!=null && (draftSpace!=doc.space || draftLink!=link)) return
-        draftSpace=doc.space
-        draftLink=link
-        val seen=attachments.map { it.hash }.toMutableSet()
-        if (inputs.size>MAX_FILES || seen.size+inputs.size>MAX_FILES) {
-            problems=listOf("Выберите до 12 файлов за раз")
-            return
-        }
-        if (base!=null && base!=doc) return
-        base=doc
-        message=""
-        val token=++generation
-        problems=emptyList()
-        progress="Чтение…"
-        job=scope.launch {
-            val hashes=seen.toMutableSet()
-            val offset=seen.size
-            try {
-                for ((i,input) in inputs.withIndex()) {
-                    progress="Чтение · ${i+1} из ${inputs.size}"
-                    val number=offset+i+1
-                    try {
-                        val pages=BankInput(context).read(input,password,hashes)
-                        if (pages.isEmpty()) { problems+="Файл $number уже выбран"; continue }
-                        if (attachments.sumOf { it.pages.size }+pages.size>40 ||
-                            attachments.sumOf { a -> a.pages.sumOf { it.text.length } }+pages.sumOf { it.text.length }>350000)
-                            throw SourceError("Для одного продукта доступно до 40 страниц и 350 000 символов")
-                        val label=when {
-                            input.text!=null -> "Текст"
-                            input.kind==BankFile.PDF -> "PDF"
-                            input.kind==BankFile.IMAGE -> "Скриншот"
-                            else -> "Документ"
-                        }
-                        attachments+=Attachment(label,(hashes-seen).single(),pages)
-                        seen.addAll(hashes)
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        val reason=when(e) {
-                            is InvalidPasswordException -> "Введите пароль и выберите PDF снова"
-                            is SourceError -> e.reason
-                            is SecurityException -> "Доступ отозван. Выберите файл снова"
-                            else -> "Не удалось прочитать. Проверьте формат, размер и доступ"
-                        }
-                        problems+="Файл $number · $reason"
-                        hashes.retainAll(seen)
-                    }
-                }
-            } finally { if (token==generation) progress="" }
-        }
-    }
-}
 
 @Composable
-internal fun ReviewCard(book: Book, item: ReviewItem, update: (ReviewItem)->Unit) {
-    val p=item.proposal
-    val x=p.data
-    var expand by remember { mutableStateOf(false) }
-    fun change(data: BankData) = update(item.copy(proposal=p.copy(data=data,verified=false)))
-    Panel {
-        Title("${x.bank.title} · ${x.product.title}")
-        Caption("Состояние на ${x.day ?: "уточните дату"}")
-        val owners=book.members
-        if (owners.size>1) {
-            Text("Владелец")
-            owners.forEach { owner ->
-                FilterChip(p.owner==owner,{ update(item.copy(proposal=p.copy(owner=owner,link=null,group=null,verified=false))) },{ Text(owner) })
-            }
-        }
-        val exact=book.matches(x,p.owner).singleOrNull()
-        val target=book.debts.find { it.id==p.link } ?: exact
-        val options=book.debts.filter { it.card==(x.product==Product.CARD) && it.owner in listOf("",p.owner) }
-        if (exact==null && options.isNotEmpty()) {
-            Link("Создать новый долг") { update(item.copy(proposal=p.copy(link=null,verified=false))) }
-            options.forEach { d ->
-                FilterChip(d==target,{ update(item.copy(proposal=p.copy(link=d.id,group=null,verified=false))) },
-                    { Text("Обновить · ${d.name} · ${money(book.liability(d))}") })
-            }
-        }
-        val old=target?.let { book.snapshot(it.id)?.data }
-        Title(when {
-            target==null -> "Новая карточка"
-            book.observations(target.id).any { it.data.fingerprint==x.fingerprint } -> "Повтор · будет пропущен"
-            x.day!=null && x.day!! < old?.day.orEmpty() -> "Устаревший снимок"
-            else -> "Обновление · "+target.name
-        })
-        if (target!=null) metric("Было",money(book.liability(target)))
-        x.total?.let { metric("По документу",money(it)) }
-        if (x.total!=null && x.day==null) Text("Укажите дату состояния в деталях")
-        if (x.principal==null) Caption("Для прогноза нужна детализация основного долга")
-        if (x[Field.RATE]==null && target==null) Caption("Добавьте экран ставки или условия договора")
-        p.warnings.forEach { Text(it,color=MaterialTheme.colorScheme.error) }
-        x.errors().forEach { Text(it,color=MaterialTheme.colorScheme.error) }
-        Link(if (expand) "Свернуть" else "Все поля и исправления") { expand=!expand }
-        if (expand) {
-            Product.entries.forEach { type ->
-                FilterChip(x.product==type,{ change(x.copy(product=type)) },{ Text(type.title) })
-            }
-            val keys=(x.values.keys+x.evidence.keys+listOf(Field.AS_OF,Field.TOTAL,Field.PRINCIPAL,Field.RATE,
-                if (x.product==Product.CARD) Field.MINIMUM else Field.PAYMENT,Field.DUE,Field.LIMIT)).distinct()
-            for (f in keys) key(f) {
-                val e=x.evidence[f]
-                OutlinedTextField(x[f].orEmpty(),{ v ->
-                    val value=v.take(24).trim()
-                    change(x.copy(values=if (value.isEmpty()) x.values-f else x.values+(f to value),
-                        evidence=x.evidence+(f to Evidence(e?.page ?: 0,e?.line ?: 0,false,true))))
-                },label={ Text(f.label+if(f.unit==UnitType.DATE) " · ГГГГ-ММ-ДД" else "") },singleLine=true)
-                if (e!=null) Caption(if (e.corrected) "Введено вручную" else "Стр. ${e.page} · строка ${e.line}"+if (e.ocr) " · OCR" else "")
-                target?.let { book.fact(it.id,f) }?.let { Caption("Было · $it") }
-            }
-            x.points.take(40).forEach { point ->
-                Link("Исключить · ${point.date} · ${money(point.amount)}") { change(x.copy(points=x.points-point)) }
-            }
-            x.windows.forEach { Caption(it.description()) }
-            if (x.masks.isNotEmpty()) Caption(x.masks.joinToString { "•• $it" })
-        }
-        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-            Checkbox(p.verified,{ update(item.copy(proposal=p.copy(verified=it))) })
-            Text("Сверил поля, договор и остаток на конец дня")
-        }
-    }
-}
-
-@Composable
-internal fun ImportPage(doc: Document,vm: BalanceModel,link: String?) {
-    val state=vm.imports
-    LaunchedEffect(doc) { vm.restoreUndo(doc) }
-    val window=androidx.activity.compose.LocalActivity.current?.window
-    DisposableEffect(window) {
-        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { if (doc.space=="demo" && state.base==null) window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-    }
-    Panel {
-        val bank=state.bank
-        if (state.draftSpace!=null && (state.draftSpace!=doc.space || state.draftLink!=link)) {
-            Text("Открыт другой черновик. Завершите его или начните заново.")
-            Link("Удалить прежний черновик") { state.clear() }
-            return@Panel
-        }
-        if (bank==null) {
-            Title("Выберите банк")
-            Caption("За один раз можно добавить один кредит или одну карту.")
-            Bank.entries.filter { it!=Bank.OTHER }.forEach { choice ->
-                Action(choice.title) {
-                    state.draftLink=link
-                    state.draftSpace=doc.space
-                    state.bank=choice
-                    val shared=state.sharedInputs
-                    state.sharedInputs=emptyList()
-                    if (shared.isNotEmpty()) state.load(doc,shared,"",link)
-                }
-            }
-        } else {
-            Title(bank.title)
-            Caption("Все материалы относятся к одному продукту. Можно сочетать PDF, скриншоты и текст.")
-            if (state.progress.isNotEmpty()) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(state.progress)
-            } else if (state.items.isEmpty()) {
-                Caption("До 12 вложений по 12 МиБ, всего до 40 страниц. Оригиналы не сохраняются.")
-                state.attachments.forEachIndexed { index,a ->
-                    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                        Text("${index+1}. ${a.label} · стр. ${a.pages.size}",Modifier.weight(1f))
-                        Link("Убрать") { state.attachments=state.attachments-a;state.message="" }
-                    }
-                }
-                BankActions(doc,link,state)
-            } else {
-                Caption("Учтено источников · ${state.attachments.size}")
-                Link("Изменить материалы и сбросить правки") { state.items=emptyList();state.message="" }
-            }
-        }
-        state.problems.forEach { Text(it) }
-        if (state.bank!=null) Link("Начать заново") { state.clear() }
-        if (state.message.isNotEmpty()) Text(state.message)
-        state.undo?.takeIf { it.second.space==doc.space }?.let { (before,after) ->
-            if (after==doc) Link("Отменить последнее применение") { vm.undoImport(before,after) }
-            else Caption("Книга изменилась. Отмена требует отдельной сверки.")
-        }
-    }
-    if (state.base!=null && state.base!=doc) {
-        Text("Книга изменилась. Проверьте предложения заново.")
-        Link("Пересчитать по текущей версии") {
-            if (state.base?.space==doc.space) {
-                state.base=doc
-                state.items=state.items.map { it.copy(proposal=it.proposal.copy(verified=false)) }
-            } else state.clear(true)
-        }
-        return
-    }
-    if(state.draftSpace!=doc.space || state.draftLink!=link) return
-    state.items.singleOrNull()?.let { item ->
-        ReviewCard(doc.book,item) { replacement -> state.items=listOf(replacement) }
-        Caption("До подтверждения книга не изменится. Состояние долга учитывается на конец указанного дня.")
-        Action("Подтвердить импорт") { vm.confirmImport(doc,item.proposal) }
-    }
-}
-
-@Composable
-internal fun Book.BankSummary(d: Debt,go: (String)->Unit) {
+internal fun Book.BankSummary(d: Debt) {
     val rows=observations(d.id)
     Panel {
-        Link("Умный импорт") { go("import:"+d.id) }
+        JsonButton()
         if (rows.isEmpty()) return@Panel
         val state=snapshot(d.id)
         Title("Банковская сверка")
         state?.let {
             Caption("На ${it.data.day} · ${it.data.source.title}")
-            metric("По банку",money(it.data.total!!))
+            val estimated=imports.any { row -> row.debtId==d.id && row.batch==it.batch && row.approximate }
+            metric(if (estimated) "Оценка" else "По банку",money(it.data.total!!))
             it.calculated?.let { prior -> metric("Разница с журналом",money(it.data.total!!-prior)) }
         }
         val masks=rows.flatMap { it.data.masks }.distinct()
@@ -325,7 +48,13 @@ internal fun Book.BankSummary(d: Debt,go: (String)->Unit) {
                 row.data.values.forEach { (field,value) -> metric(field.label,value) }
                 if (Rule.NOT_BILLED in row.data.rules) Caption("Минимум ещё не выставлен")
                 row.data.windows.forEach { Caption(it.description()) }
-                row.data.points.forEach { Caption("По графику банка · "+it.date+" · "+money(it.amount)) }
+                val record = imports.find { it.debtId==d.id && it.batch==row.batch }
+                record?.note?.let { Caption(it) }
+                row.data.points.forEach {
+                    val origin = if(record?.estimated(it.date)==true) "Расчёт" else "По графику банка"
+                    Caption("$origin · "+it.date+" · "+money(it.amount))
+                }
+                record?.let { Caption(it.details) }
             }
         }
     }
@@ -338,4 +67,192 @@ private fun ru.balance.domain.Window.description(): String {
         WindowType.OTHER -> "Льгота"
     }
     return "$label до $end · "+(amount?.let(::money) ?: "уточните сумму")
+}
+
+internal val LocalBankPicker = staticCompositionLocalOf<() -> Unit> { {} }
+
+@Composable
+internal fun JsonButton(label: String = "Импорт из JSON") {
+    Link(label,LocalBankPicker.current)
+}
+
+@Composable
+internal fun rememberBankPicker(state: Imports): () -> Unit {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri!=null) state.incoming=listOf(uri)
+    }
+    return {
+        try {
+            picker.launch(arrayOf("application/json","text/json","text/plain","application/octet-stream"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            state.incoming=listOf(Uri.EMPTY)
+        }
+    }
+}
+
+internal class Imports(private val context: Context, private val scope: CoroutineScope) {
+    var incoming by mutableStateOf(emptyList<Uri>())
+    var base by mutableStateOf<Document?>(null)
+    var undo by mutableStateOf<Pair<Document,Document>?>(null)
+    var message by mutableStateOf("")
+    var file by mutableStateOf<BalanceImport?>(null)
+    var preview by mutableStateOf<ImportPreview?>(null)
+    var choices by mutableStateOf(emptyMap<String,String>())
+    private var job: Job? = null
+
+    @Suppress("DEPRECATION")
+    fun receive(intent: Intent) {
+        if (intent.action !in listOf(Intent.ACTION_VIEW,Intent.ACTION_SEND)) return
+        val uri = runCatching {
+            if (intent.action==Intent.ACTION_VIEW) intent.data
+            else intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: intent.clipData?.getItemAt(0)?.uri
+        }.getOrNull()
+        incoming=listOf(uri ?: Uri.EMPTY)
+    }
+
+    fun clear(all: Boolean=false) {
+        job?.cancel()
+        file=null
+        base=null
+        choices=emptyMap()
+        message=""
+        preview=null
+        if (all) {
+            undo=null
+            incoming=emptyList()
+        }
+    }
+
+    fun load(doc: Document, uri: Uri) {
+        clear()
+        base=doc
+        message="Проверяем файл…"
+        job=scope.launch {
+            try {
+                file=withContext(Dispatchers.IO) {
+                    if (uri.scheme!="content" || uri.authority.isNullOrBlank() ||
+                        uri.authority==context.packageName+".updates") throw ImportConflict("Выберите доступный файл JSON")
+                    val bytes=context.contentResolver.openInputStream(uri)!!.use { input ->
+                        val output=java.io.ByteArrayOutputStream()
+                        val buffer=ByteArray(8192)
+                        while (true) {
+                            ensureActive()
+                            val size=input.read(buffer)
+                            if (size<0) break
+                            if (output.size()+size>1048576) throw ImportConflict("Размер файла превышает 1 МБ")
+                            output.write(buffer,0,size)
+                        }
+                        output.toByteArray()
+                    }
+                    BalanceImport.read(bytes,doc.book)
+                }
+                calculate()
+            } catch (e: CancellationException) { throw e }
+            catch (e: ImportConflict) { message=e.message.orEmpty() }
+            catch (_: Exception) { message="Не удалось прочитать JSON. Проверьте файл и доступ." }
+        }
+    }
+
+    fun choose(id: String, choice: String) {
+        choices=choices+(id to choice)
+        job?.cancel()
+        preview=null
+        job=scope.launch { calculate() }
+    }
+
+    private suspend fun calculate() {
+        val request=file ?: return
+        val revision=base?.revision ?: return
+        val links=choices
+        message="Проверяем суммы…"
+        try {
+            preview=withContext(Dispatchers.Default) { request.preview(revision,links) }
+            message=""
+        } catch (e: CancellationException) { throw e }
+        catch (e: ImportConflict) { message=e.message.orEmpty() }
+        catch (_: Exception) { message="Проверьте параметры продуктов и операций" }
+    }
+}
+
+@Composable
+internal fun ImportPage(doc: Document,vm: BalanceModel,back: () -> Unit) {
+    val state=vm.imports
+    val cancel = { state.clear(); back() }
+    androidx.activity.compose.BackHandler { cancel() }
+    LaunchedEffect(doc) { vm.restoreUndo(doc) }
+    if (state.base!=null && state.base!=doc) {
+        Text("Книга изменилась. Выберите файл заново.")
+        JsonButton()
+        Link("Отмена",cancel)
+        return
+    }
+    val preview=state.preview
+    val result=preview?.result
+    Panel {
+        if (state.message.isNotEmpty()) Text(state.message)
+        if (result!=null) {
+            Title("Новых · "+result.created+"   Обновлений · "+result.updated+"   Пропущено · "+result.skipped)
+            Text("Долг семьи · "+money(doc.book.totalDebt)+" → "+money(result.book.totalDebt))
+            Text("Деньги · "+money(doc.book.cash)+" → "+money(result.book.cash))
+            Caption("Новых операций · "+(result.book.entries.size-doc.book.entries.size))
+            preview.warnings.forEach { Text(it) }
+        }
+        if (state.base==null) {
+            JsonButton()
+            state.undo?.takeIf { it.second==doc }?.let { (before,after) ->
+                Link("Отменить последний импорт") { vm.undoImport(before,after) }
+            }
+            if (doc.book.imports.isEmpty()) Caption("Пока нет импортов JSON")
+            doc.book.imports.asReversed().take(20).forEach { record ->
+                Caption(doc.book.debts.find { it.id==record.debtId }?.name.orEmpty()+" · "+record.batch.take(8))
+            }
+        }
+    }
+    state.file?.items?.forEach { item ->
+        Panel {
+            Title(item.name+" · "+item.type)
+            Caption(item.bank+" · "+item.owner+" · на "+item.day)
+            val old=item.linked ?: item.candidates.find { it.id==state.choices[item.id] }
+            val debt=preview?.changes?.get(item.id)
+            if (debt!=null && result!=null) {
+                val x=result.book.snapshot(debt.id)!!.data
+                fun diff(before: String?,after: String) = if (before!=null && before!=after) "$before → $after" else after
+                metric("Долг",diff(old?.let { money(doc.book.liability(it)) },money(result.book.liability(debt))))
+                fun rate(d: Debt) = if (d.rate<0) "неизвестна" else java.math.BigDecimal.valueOf(d.rate.toLong(),2).toPlainString()+" %"
+                metric("Ставка",diff(old?.let(::rate),rate(debt)))
+                if (debt.card) metric("Лимит",diff(old?.let { money(it.limit) },x.amount(Field.LIMIT)?.let(::money) ?: "неизвестен"))
+                val point=remember(result.book,debt) { result.book.nextPayment(debt) }
+                val amount=point?.amount
+                metric("Платёж",diff(old?.let { money(it.payment) },amount?.let(::money) ?: "неизвестен"))
+                Caption(diff(old?.due,point?.date?.toString() ?: debt.due.takeUnless { it==UNKNOWN_DATE } ?: "Дата неизвестна"))
+                if (old!=null) {
+                    val previous=doc.book.snapshot(old.id)?.data
+                    x.values.forEach { (field,value) ->
+                        if (previous?.get(field)!=value) Caption(field.label+" · "+diff(previous?.get(field) ?: "нет данных",value))
+                    }
+                }
+            } else if (preview!=null) Caption("Пропущено")
+            if (item.linked==null && item.candidates.isNotEmpty()) {
+                item.candidates.forEach { candidate ->
+                    Link("Обновить · "+candidate.name+" · "+money(doc.book.liability(candidate))) { state.choose(item.id,candidate.id) }
+                }
+                Link("Создать новый продукт") { state.choose(item.id,"new") }
+            }
+            if (state.choices[item.id]=="skip") Link("Вернуть") { state.choose(item.id,item.linked?.id ?: "new") }
+            else Link("Пропустить") { state.choose(item.id,"skip") }
+            var details by remember(item) { mutableStateOf(false) }
+            Link(if(details) "Свернуть" else "Подробнее") { details=!details }
+            if(details) {
+                Caption(item.details)
+                result?.book?.entries?.drop(doc.book.entries.size)?.filter { it.debtId==debt?.id }?.forEach {
+                    Caption(it.date+" · "+money(it.amount)+" · "+it.category)
+                }
+            }
+        }
+    }
+    if (state.base!=null) {
+        Caption("Остатки указаны на конец дня. До подтверждения книга не изменится.")
+        if (result!=null && result.book!=doc.book) Action("Подтвердить импорт") { vm.confirmImport(doc,result) }
+        Link("Отмена",cancel)
+    }
 }
