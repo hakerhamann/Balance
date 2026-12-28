@@ -44,6 +44,37 @@ try {
         `)
         console.log("Пройден обмен Balance Import между участниками")
     }
+    if (process.env.BALANCE_DELETE_FIXTURES) {
+        const path = process.env.BALANCE_DELETE_FIXTURES
+        for (const key of ["before", "delete"]) {
+            const payload = JSON.parse(readFileSync(path + "/" + key + ".json", "utf8"))
+            await db.query("select set_config('test." + key + "', $1, false)", [JSON.stringify(payload)])
+        }
+        await db.exec(`
+            begin;
+            do $$
+            declare h uuid:=gen_random_uuid(); w uuid:=gen_random_uuid(); f uuid; op uuid:=gen_random_uuid();
+                    original jsonb:=current_setting('test.before')::jsonb;
+                    removed jsonb:=current_setting('test.delete')::jsonb;
+            begin
+                insert into auth.users(id) values(h),(w);
+                f:=balance_private.bootstrap(h,w);
+                perform set_config('request.jwt.claim.sub',h::text,true);
+                set local role authenticated;
+                perform public.save_book(f,gen_random_uuid(),0,original);
+                perform public.save_book(f,op,1,removed);
+                if public.save_book(f,op,1,removed)<>2 then raise exception 'retry'; end if;
+                perform set_config('request.jwt.claim.sub',w::text,true);
+                if (public.read_book(f)->'book') is distinct from removed then raise exception 'delete'; end if;
+                begin
+                    perform public.save_book(f,gen_random_uuid(),1,original);
+                    raise exception 'stale edit';
+                exception when serialization_failure then null; end;
+            end $$;
+            rollback;
+        `)
+        console.log("Пройдено удаление последней карты, повтор и конфликт")
+    }
     // Изолированный снимок каталога PostgreSQL, включая книгу, тему и квитанции.
     await db.exec(`
         do $$

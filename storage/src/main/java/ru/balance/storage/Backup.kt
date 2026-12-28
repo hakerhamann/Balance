@@ -14,6 +14,7 @@ import javax.crypto.spec.SecretKeySpec
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import ru.balance.domain.Book
+import ru.balance.domain.removedCard
 import ru.balance.domain.Kind
 import ru.balance.domain.expenses
 import ru.balance.domain.income
@@ -191,10 +192,10 @@ object Backup {
             require(if (e.kind == Kind.PAYMENT) e.interest in 0..e.amount else e.interest == 0L)
             require(!e.spontaneous || e.kind == Kind.EXPENSE)
             if (e.debtId.isNotEmpty() && (e.kind == Kind.EXPENSE || e.kind == Kind.REFUND)) {
-                require(e.accountId.isEmpty() && debtsById[e.debtId]?.card == true)
+                require(e.accountId.isEmpty() && (debtsById[e.debtId]?.card == true || removedCard(e.debtId)))
             } else {
                 require(e.accountId in accountsById)
-                require(if (e.kind == Kind.PAYMENT || e.kind == Kind.WITHDRAWAL) e.debtId in debtsById else e.debtId.isEmpty())
+                require(if (e.kind == Kind.PAYMENT || e.kind == Kind.WITHDRAWAL) e.debtId in debtsById || removals.any { it.id==e.debtId } else e.debtId.isEmpty())
             }
             require(if (e.kind == Kind.TRANSFER) e.toId in accountsById && e.toId != e.accountId else e.toId.isEmpty())
         }

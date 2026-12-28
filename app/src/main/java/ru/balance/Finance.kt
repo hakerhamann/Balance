@@ -409,7 +409,7 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
             }
             debtForm(debt,finish)
         }
-        "debt" -> if(debt!=null) detail(debt,go,save)
+        "debt" -> if(debt!=null) detail(debt,go,save,finish)
         "plan", "calculator" -> {
             if (openDebts.isEmpty()) {
                 Text("Нет долгов для расчёта")
@@ -898,7 +898,7 @@ private fun Debt.icon(color: Color) {
 }
 
 @Composable
-private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
+private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit, finish: (Book) -> Unit) {
     val balance = remaining(d)
     val color = if (d.card) Color(0xFF9363D8) else primary
     val today = LocalDate.now()
@@ -1008,6 +1008,22 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
         metric(if(it.due==UNKNOWN_DATE) "Срок неизвестен" else it.due.pretty(), (if(it.payment>0) it.payment.rub() else "Платёж неизвестен") + if(it.rate>=0) " · " + it.rate.toLong().input() + " %" else "")
     }
     Panel { history(active.filter { it.debtId == d.id }, save) }
+    var deleting by remember(this,d.id) { mutableStateOf(false) }
+    val label=if (d.card) "Удалить кредитную карту" else "Удалить кредит"
+    TextButton(onClick={ deleting=true }) { Text(label,color=negative) }
+    if (deleting) AlertDialog(
+        onDismissRequest={ deleting=false },
+        title={ Text("$label?") },
+        text={
+            Column {
+                Text("«"+d.name+"» · "+money(liability(d)))
+                Text("Договор, график и условия исчезнут из книги на всех устройствах. Проведённые операции останутся в журнале. Отменить удаление нельзя.")
+                if (d.card && ownOnCard(d)>0) Text("Собственные средства карты исключатся из сводки · "+money(ownOnCard(d)))
+            }
+        },
+        dismissButton={ Link("Отмена") { deleting=false } },
+        confirmButton={ TextButton(onClick={ deleting=false; finish(removeDebt(d)) }) { Text("Удалить",color=negative) } }
+    )
 }
 
 @Composable

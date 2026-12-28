@@ -281,7 +281,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
         val raw = data.getValue("book")
         if (raw is JsonNull) check(version == 0L && (db.pages().revision(account.space) ?: 0L) == 0L)
         val book = if (raw is JsonNull) Book(members = listOf("Владелец", "Участник"))
-            else codec.decodeFromJsonElement<Book>(raw)
+            else codec.decodeFamilyBook(raw)
         require(book.categories.isNotEmpty() && book.members.size == 2)
         return Document(account.space, version, (if (privateMode) book.familyNames(account.names) else book).checked())
     }
@@ -346,7 +346,7 @@ class Cloud(private val context: Context, private val local: Local, private val 
                     put("f", account.family)
                     put("op", change.operation)
                     put("expected", change.base)
-                    put("book", codec.encodeToJsonElement(book))
+                    put("book", codec.encodeFamilyBook(book))
                 }
                 check(result.jsonPrimitive.long == change.base + 1)
                 Receipt.ACCEPTED

@@ -2,7 +2,6 @@ package ru.balance
 
 import android.app.Application
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.*
 import androidx.activity.compose.*
 import androidx.compose.foundation.*
@@ -39,7 +38,7 @@ class BalanceApp : Application(), SyncProvider {
 }
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
-    internal var updateRunning=false
+    internal var updateStatus by mutableStateOf<UpdateStatus?>(null)
     private var avatarSpace: String? = null
     private val avatarPicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
         val space=avatarSpace
@@ -72,7 +71,6 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     override fun onStart() {
         gate.start()
         super.onStart()
-        checkRelease()
         if (BuildConfig.DEVICE_LOGIN) {
             checking = true
             checkJob = lifecycleScope.launch {
@@ -106,7 +104,6 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         if (intent.action in listOf(android.content.Intent.ACTION_SEND,android.content.Intent.ACTION_VIEW))
             setIntent(android.content.Intent(this,MainActivity::class.java))
         if (savedInstanceState == null && intent.getBooleanExtra("showReminders", false)) vm.showReminders = true
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         prompt = DevicePrompt(this, gate)
         setContent {
@@ -122,7 +119,11 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             if (BuildConfig.DEVICE_LOGIN && (checking || family == null)) {
                 val state by vm.state.collectAsStateWithLifecycle()
                 BalanceTheme("Системная") {
-                    Surface(Modifier.fillMaxSize()) { DeviceLogin(vm, checking || state.busy) }
+                    Surface(Modifier.fillMaxSize()) {
+                        if (checking) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        } else DeviceLogin(vm, state.busy)
+                    }
                 }
             } else if (gate.locked) {
                 BalanceTheme("Системная") {
@@ -152,10 +153,6 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 val family by vm.cloud.document.collectAsState()
                 val doc = if (BuildConfig.DEVICE_LOGIN) family else state.doc ?: family
                 val transferring = !BuildConfig.DEVICE_LOGIN && files.mode != null
-                DisposableEffect(doc?.space, transferring, vm.imports.incoming.isEmpty(),vm.imports.base==null) {
-                    if (doc?.space == "demo" && !transferring && vm.imports.incoming.isEmpty() && vm.imports.base==null) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    onDispose { window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
-                }
                 LaunchedEffect(doc?.space) {
                     if (doc?.shared == true) vm.cloud.listen(doc.space)
                 }

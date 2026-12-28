@@ -59,6 +59,34 @@ class ImportStorageTest {
         assertThrows(Exception::class.java) { Json.decodeFromString<Book>(payload.replaceFirst("\"bankHistory\":","\"rawOCR\":0,\"bankHistory\":")) }
     }
 
+    @Test fun deleteLastProductKeepsTransactionsAndSurvivesSync() {
+        val account=Account("Счёт",500000)
+        val base=Book(accounts=listOf(account),members=listOf("Муж","Жена"))
+        val file=java.io.File("../examples/import/credit-card.json")
+        val saved=BalanceImport.read(file.readBytes(),base).preview(0).result.book
+        val card=saved.debts.single()
+        val paid=saved.post(Entry(Kind.PAYMENT,100000,account.id,"2025-02-01",debtId=card.id))
+            .post(Entry(Kind.EXPENSE,2000,"","2025-02-02",debtId=card.id))
+        val after=paid.removeDebt(card)
+        assertTrue(after.debts.isEmpty() && after.imports.isEmpty() && after.bankHistory.isEmpty())
+        assertEquals(0L,after.totalDebt)
+        assertEquals(400000L,after.balance(account))
+        assertEquals(2000L,after.entries.expenses())
+        assertEquals(after,after.removeDebt(card))
+        val codec=Json { encodeDefaults=true }
+        val payload=codec.encodeFamilyBook(after)
+        assertEquals(after,codec.decodeFamilyBook(payload))
+        assertFalse(payload.toString().contains(card.name))
+        val fileOut=java.io.File("build/fixtures/delete.json")
+        fileOut.parentFile.mkdirs()
+        fileOut.writeText(payload.toString())
+        java.io.File(fileOut.parentFile,"before.json").writeText(codec.encodeFamilyBook(paid).toString())
+        val pass=java.util.UUID.randomUUID().toString().toCharArray()
+        val out=ByteArrayOutputStream()
+        Backup.encrypt("demo",after,pass,out)
+        assertEquals(after,Backup.decrypt("demo",pass,out.toByteArray().inputStream()))
+    }
+
     @Test fun noSignalBeforeConsentOrAcrossLeases() {
         val s=Signals(context,vault)
         val key="cloud:a:device:one"

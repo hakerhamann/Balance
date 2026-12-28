@@ -13,12 +13,21 @@ import java.net.URL
 import java.security.MessageDigest
 
 private const val repo = "hakerhamann/Balance"
-private fun fetch(url: String, limit: Int, target: File? = null): ByteArray {
+internal data class UpdateStatus(val label: String, val percent: Int? = null)
+
+internal fun downloadStatus(bytes: Int, size: Long): UpdateStatus {
+    val percent = if (size > 0) (bytes * 100L / size).coerceIn(0,100).toInt() else null
+    return UpdateStatus("Загрузка обновления", percent)
+}
+
+private fun fetch(url: String, limit: Int, target: File? = null,
+                  progress: ((Int, Long) -> Unit)? = null): ByteArray {
     val c = URL(url).openConnection() as javax.net.ssl.HttpsURLConnection
     c.connectTimeout = 12000
     c.readTimeout = 30000
     try {
         require(c.responseCode == 200 && c.contentLengthLong <= limit)
+        val size = c.contentLengthLong
         return c.inputStream.use { input ->
             val memory = java.io.ByteArrayOutputStream()
             (target?.outputStream() ?: memory).use { out ->
@@ -30,6 +39,7 @@ private fun fetch(url: String, limit: Int, target: File? = null): ByteArray {
                 total += n
                 require(total <= limit)
                 out.write(block,0,n)
+                progress?.invoke(total,size)
             }
             }
             memory.toByteArray()
@@ -38,17 +48,13 @@ private fun fetch(url: String, limit: Int, target: File? = null): ByteArray {
 }
 
 @Suppress("DEPRECATION")
-internal fun MainActivity.checkRelease(manual:Boolean=false) {
+internal fun MainActivity.checkRelease() {
     if (BuildConfig.DEBUG || packageName != "ru.balance") return
-    val prefs=getSharedPreferences("release",0)
-    val now=System.currentTimeMillis()
-    if (!manual && now-prefs.getLong("last",0) in 0L..3600000L) return
-    if (updateRunning) return
-    updateRunning=true
+    if (updateStatus != null) return
+    updateStatus = UpdateStatus("Проверяем наличие обновлений…")
     fun feedback(message:String) {
-        if(manual) android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_LONG).show()
+        android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_LONG).show()
     }
-    feedback("Проверяем GitHub…")
     lifecycleScope.launch {
         try {
             val file = withContext(Dispatchers.IO) {
@@ -68,10 +74,15 @@ internal fun MainActivity.checkRelease(manual:Boolean=false) {
                 if (!apk.exists()) {
                     val part = File.createTempFile("update", ".part", folder)
                     try {
-                        fetch(url,120000000,part)
+                        updateStatus = downloadStatus(0,0)
+                        fetch(url,120000000,part) { bytes,size ->
+                            ensureActive()
+                            updateStatus = downloadStatus(bytes,size)
+                        }
                         check(part.renameTo(apk))
                     } finally { part.delete() }
                 }
+                updateStatus = UpdateStatus("Проверяем файл и подпись…")
                 val digest = MessageDigest.getInstance("SHA-256")
                 apk.inputStream().use { java.security.DigestInputStream(it,digest).use { stream ->
                     val buffer = ByteArray(65536)
@@ -89,7 +100,6 @@ internal fun MainActivity.checkRelease(manual:Boolean=false) {
                 require(requireNotNull(next.applicationInfo).flags and (ApplicationInfo.FLAG_DEBUGGABLE or ApplicationInfo.FLAG_TEST_ONLY) == 0)
                 apk
             }
-            prefs.edit().putLong("last",now).apply()
             if(file==null) { feedback("Установлена последняя версия"); return@launch }
             if (isFinishing || isDestroyed) return@launch
             AlertDialog.Builder(this@checkRelease).setTitle("Доступно обновление")
@@ -103,6 +113,6 @@ internal fun MainActivity.checkRelease(manual:Boolean=false) {
                 }.show()
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { feedback("Не удалось проверить обновление. Повторите позже.") }
-        finally { updateRunning=false }
+        finally { updateStatus=null }
     }
 }

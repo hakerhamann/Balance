@@ -120,3 +120,5 @@ node "$tmp/supabase/tests/run.mjs"
 Book.imports хранит версии структурированных параметров с привязкой к долгу и пакету. bankHistory содержит совместимый с триггером расчётный срез. Ипотека и рассрочка относятся к LOAN с уточнением типа в Debt. Таблицы Room и серверный формат JSONB сохранены.
 
 Для проверки реальной сериализации после :domain:test задайте BALANCE_TEST_FIXTURE абсолютным путём к domain/build/fixtures/family-import.json и выполните тот же run.mjs в PGlite. Используйте только синтетический файл теста.
+
+Для проверки удаления последней карты укажите BALANCE_DELETE_FIXTURES с абсолютным путём к storage/build/fixtures после :storage:testDebugUnitTest. Тест использует только синтетические данные.

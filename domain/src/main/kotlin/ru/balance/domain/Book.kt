@@ -139,9 +139,13 @@ data class Book(
     val bankHistory: Map<String,List<Observation>> = emptyMap(),
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
-    val imports: List<ImportRecord> = emptyList()
+    val imports: List<ImportRecord> = emptyList(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val removals: List<DebtRemoval> = emptyList()
 ) {
     init {
+        require(removals.distinctBy { it.id }.size==removals.size && removals.none { row -> debts.any { it.id==row.id } })
         require(entries.distinctBy { it.id }.size == entries.size) { "Повтор операции" }
         require(accounts.distinctBy { it.id }.size == accounts.size)
         require(debts.distinctBy { it.id }.size == debts.size)

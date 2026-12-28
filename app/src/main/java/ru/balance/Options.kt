@@ -184,7 +184,7 @@ private fun SharedFamily(vm: BalanceModel) {
             Caption("Перед отвязкой телефона дождитесь отправки всех изменений.")
         }
         if (vm.cloud.privateMode) { PartnerControl(vm); UnlinkPhone(vm) }
-        Link("Проверить обновления") { vm.network { vm.cloud.document.value?.let { vm.cloud.flush(it.space) } } }
+        Link("Синхронизировать книгу") { vm.network { vm.cloud.document.value?.let { vm.cloud.flush(it.space) } } }
     }
     Panel {
         if (conflict) {
@@ -280,7 +280,18 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "settings" -> Panel {
             val activity = androidx.activity.compose.LocalActivity.current as? MainActivity
-            Link("Проверить обновление приложения") { activity?.checkRelease(true) }
+            Title("Обновление приложения")
+            Caption("Установлена версия "+BuildConfig.VERSION_NAME)
+            val status = activity?.updateStatus
+            if (status == null) {
+                Link("Проверить обновление приложения") { activity?.checkRelease() }
+            } else {
+                val percent = status.percent
+                Text(status.label + (percent?.let { " · $it%" } ?: ""))
+                if (percent == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+            }
+            HorizontalDivider()
             if (!demo) Item(Icons.Outlined.Notifications,"Банковские уведомления") { go("signals") }
             Item(Icons.Outlined.Person,"Профиль и доступ") { go("profile") }
             Item(Icons.Outlined.AccountBalance,"Счета и банки") { go("accounts") }

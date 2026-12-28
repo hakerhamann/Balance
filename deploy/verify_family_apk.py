@@ -1,4 +1,4 @@
-"""Проверка семейной сборки 1.5.0 без вывода адресов, содержимого и ключей."""
+"""Проверка семейной сборки 1.5.1 без вывода адресов, содержимого и ключей."""
 import argparse
 import hashlib
 import http.client
@@ -68,9 +68,9 @@ def main():
             "Нужен адрес действующего HTTPS-шлюза с портом")
     raw = ca.read_bytes()
     root = ssl.PEM_cert_to_DER_cert(raw.decode("ascii").strip()) if b"-----BEGIN CERTIFICATE" in raw else raw
-    cert = check_apk(args.previous, "1.4.4", 20, endpoint, public_key, root)
+    cert = check_apk(args.previous, "1.5.0", 21, endpoint, public_key, root)
     if args.candidate:
-        new = check_apk(args.candidate, "1.5.0", 21, endpoint, public_key, root)
+        new = check_apk(args.candidate, "1.5.1", 22, endpoint, public_key, root)
         with ZipFile(args.candidate) as apk:
             require("balance-import-v1.schema.json" in apk.namelist(), "Нет схемы импорта")
             require(not any(re.search(r"traineddata|tessdata|tesseract|liblept|pdfbox", name, re.I)

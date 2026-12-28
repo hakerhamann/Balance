@@ -36,7 +36,7 @@ fun Book.withGoal(goal: Goal, accountId: String?): Book {
 internal fun Book.validatePortfolio() {
     val byId = debts.associateBy { it.id }
     entries.filter { it.kind == Kind.WITHDRAWAL }.forEach { e ->
-        require(byId[e.debtId]?.card == true && accounts.any { it.id == e.accountId }) { "Для снятия нужна кредитная карта и счёт" }
+        require((byId[e.debtId]?.card == true || removedCard(e.debtId)) && accounts.any { it.id == e.accountId }) { "Для снятия нужна кредитная карта и счёт" }
     }
     require(goalAccounts.values.distinct().size == goalAccounts.size) { "Счёт уже связан с другой целью" }
     goalAccounts.forEach { (goal, account) ->
