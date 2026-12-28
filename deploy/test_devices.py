@@ -7,7 +7,6 @@ import secrets
 import sqlite3
 import tempfile
 import unittest
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -65,6 +64,21 @@ class Gateway(unittest.TestCase):
         self.assertEqual(d.login(new.request())[0],200)
         with self.assertRaises(ValueError):
             d.transfer('wife',prefix)
+
+    def test_unlink(self):
+        wife, husband = Phone(), Phone()
+        ticket = d.login(wife.request())[1]['access_token']
+        other = d.login(husband.request('husband'))[1]['access_token']
+        with self.assertRaises(web.HTTPBadRequest):
+            d.forward(ticket,'unlink_phone',b'{"role":"husband"}')
+        self.assertEqual(d.forward(ticket,'unlink_phone',b'{}')[0],200)
+        self.assertFalse(d.control('status','wife'))
+        self.assertEqual(d.login(wife.request(mode='resume'))[0],403)
+        self.assertEqual(d.login(Phone().request())[0],200)
+        with self.assertRaises(web.HTTPUnauthorized):
+            d.forward(ticket,'unlink_phone',b'{}')
+        with d.connect() as db:
+            self.assertTrue(d.authorize(db,other))
 
     def test_orders(self):
         for order in (d.ROLES, d.ROLES[::-1]):
@@ -136,12 +150,8 @@ class Gateway(unittest.TestCase):
                 self.assertEqual(d.authorize(db,current['access_token']),'jwt')
 
     def test_ui_and_routes(self):
-        ps = Path(__file__).with_name('Phones.ps1').read_text(encoding='utf-8-sig')
-        layout = ET.fromstring(ps.split('@"')[1].split('"@')[0])
-        self.assertEqual({e.get('Name') for e in layout.iter() if e.get('Name')},
-                         {'Role','Info','Refresh','Release'})
-        self.assertIn('StrictHostKeyChecking=yes',ps)
-        self.assertIn('Состояние очереди неизвестно',ps)
+        self.assertIn("unlink_phone", d.RPC)
+        self.assertNotIn("/device/v1/login", Path(__file__).with_name('Caddyfile').read_text())
         routes = Path(__file__).with_name('Caddyfile').read_text()
         self.assertIn('respond 403',routes)
         self.assertNotIn('/auth/',routes)

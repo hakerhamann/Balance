@@ -496,6 +496,16 @@ class Cloud(private val context: Context, private val local: Local, private val 
         active.value = false
     }
 
+    suspend fun unlinkPhone() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            check(privateMode && account.family != null)
+            if (conflict.value || db.pages().pending(account.space) != 0)
+                throw FamilyLimit("Сначала отправьте изменения и разрешите конфликты.")
+            rpc("unlink_phone")
+            disconnect("Телефон отвязан")
+        }
+    }
+
     suspend fun logout() = withContext(Dispatchers.IO) {
         lock.withLock {
             check(!privateMode)

@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 ROOT = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/balance-devices"))
 ROLES = ("husband", "wife")
 KONG = "http://172.30.113.13:8000"
-RPC = ("current_family","device_profile", "device_theme", "read_book", "save_book")
+RPC = ("unlink_phone","current_family","device_profile", "device_theme", "read_book", "save_book")
 # Внешние сессии непрозрачны. JWT и refresh_token Auth не выдаются телефону.
 tickets = {}
 
@@ -220,6 +220,14 @@ def forward(ticket, name, payload):
     with connect() as db:
         db.execute("begin immediate")
         jwt = authorize(db,ticket,True)
+        if name == "unlink_phone":
+            if json.loads(payload) != {}:
+                raise web.HTTPBadRequest()
+            role, lease = tickets[digest(ticket)][:2]
+            db.execute("delete from paired where role=? and lease=?", (role,lease))
+            db.execute("delete from challenges where role=?", (role,))
+            db.execute("delete from transfers where role=?", (role,))
+            return 200,b'{}'
         req = urllib.request.Request(KONG+"/rest/v1/rpc/"+("device_profile" if name=="current_family" else name), payload,
             {"Content-Type":"application/json","Authorization":"Bearer "+jwt,"apikey":credentials()["key"]})
         try:

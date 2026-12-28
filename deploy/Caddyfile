@@ -8,7 +8,7 @@
 }
 https://{$BALANCE_IP}:48443 {
     tls internal
-    @allowed path /device/v1/login /rest/v1/rpc/current_family /device/v2/challenge /device/v2/login /rest/v1/rpc/device_profile /rest/v1/rpc/device_theme /rest/v1/rpc/read_book /rest/v1/rpc/save_book /realtime/v1/websocket
+    @allowed path /rest/v1/rpc/unlink_phone /rest/v1/rpc/current_family /device/v2/challenge /device/v2/login /rest/v1/rpc/device_profile /rest/v1/rpc/device_theme /rest/v1/rpc/read_book /rest/v1/rpc/save_book /realtime/v1/websocket
     handle @allowed {
         request_body {
             max_size 2MB

@@ -130,6 +130,22 @@ internal fun RoleSelection(busy: Boolean, restoring: Boolean, message: String, c
 }
 
 @Composable
+private fun UnlinkPhone(vm: BalanceModel) {
+    var confirm by remember { mutableStateOf(false) }
+    Link("Отвязать этот телефон") { confirm = true }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Title("Отвязать этот телефон?") },
+        text = { Text("Доступ к книге на этом телефоне закроется. Семейные данные сохранятся. Свободную роль сможет занять первый, кто нажмёт её в приложении.") },
+        confirmButton = { TextButton(onClick = {
+            confirm = false
+            vm.network { vm.cloud.unlinkPhone() }
+        }) { Text("Отвязать") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Отмена") } }
+    )
+}
+
+@Composable
 private fun SharedFamily(vm: BalanceModel) {
     val conflict by vm.cloud.conflicting.collectAsStateWithLifecycle()
     val other by vm.cloud.alternative.collectAsStateWithLifecycle()
@@ -163,6 +179,7 @@ private fun SharedFamily(vm: BalanceModel) {
         } else {
             Caption("Перед отвязкой телефона дождитесь отправки всех изменений.")
         }
+        if (vm.cloud.privateMode) UnlinkPhone(vm)
         Link("Проверить обновления") { vm.network { vm.cloud.document.value?.let { vm.cloud.flush(it.space) } } }
     }
     Panel {
@@ -315,7 +332,8 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
             Title("Семейная книга · версия ${doc.revision}")
             if (vm.cloud.privateMode) {
                 Title(book.members[vm.cloud.slot-1])
-                Caption("Сменить телефон можно в программе «Телефоны» на ПК. Сначала дождитесь синхронизации.")
+                Caption("Перед сменой телефона дождитесь синхронизации и отвяжите это устройство.")
+                UnlinkPhone(vm)
             } else {
                 Text("Неотправленные изменения останутся на этом устройстве до повторного входа в ту же семью.")
                 Action("Выйти из аккаунта") { vm.network { vm.cloud.logout() } }

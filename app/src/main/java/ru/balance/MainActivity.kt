@@ -267,8 +267,7 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
                 val reason = when (e) {
                     is ru.balance.storage.FamilyLimit -> e.message.orEmpty()
                     is SupabaseException -> if (cloud.privateMode) {
-                        if (e.code.matches(Regex("transfer_[0-9a-f]{16}"))) "Перенос устройства · "+e.code.removePrefix("transfer_")
-                        else if (e.code == "occupied") "Эта роль уже используется на другом телефоне"
+                        if (e.code == "occupied" || e.code.startsWith("transfer_")) "Роль занята. На прежнем телефоне откройте «Ещё» → «Мы вместе» → «Отвязать этот телефон»."
                         else "Проверьте подключение и повторите попытку."
                     } else "Проверьте данные для входа, приглашение и права доступа."
                     is java.io.IOException -> "Нет сети или сервер временно недоступен. Повторите попытку."
