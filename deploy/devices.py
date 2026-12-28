@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 ROOT = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/balance-devices"))
 ROLES = ("husband", "wife")
 KONG = "http://172.30.113.13:8000"
-RPC = ("unlink_phone","current_family","device_profile", "device_theme", "read_book", "save_book")
+RPC = ("family_devices","set_avatar","unlink_partner","unlink_phone","current_family","device_profile", "device_theme", "read_book", "save_book")
 # Внешние сессии непрозрачны. JWT и refresh_token Auth не выдаются телефону.
 tickets = {}
 
@@ -45,6 +45,7 @@ def connect():
 def initialize():
     with connect() as db:
         db.execute("begin immediate")
+        db.execute("create table if not exists avatars(role text primary key, image text not null)")
         db.execute("create table if not exists paired(role text primary key, phone text unique not null)")
         columns = {r["name"] for r in db.execute("pragma table_info(paired)")}
         for name, kind in (("model","text"), ("bound","integer"), ("seen","integer"),
@@ -220,6 +221,31 @@ def forward(ticket, name, payload):
     with connect() as db:
         db.execute("begin immediate")
         jwt = authorize(db,ticket,True)
+        if name in ("family_devices","set_avatar","unlink_partner"):
+            role = tickets[digest(ticket)][0]
+            other = next(r for r in ROLES if r != role)
+            params = json.loads(payload)
+            row = db.execute("select lease from paired where role=?", (other,)).fetchone()
+            version = digest(row["lease"]) if row else ""
+            if name == "unlink_partner":
+                if not version or params != {"version":version}:
+                    raise web.HTTPConflict()
+                db.execute("delete from paired where role=?", (other,))
+                db.execute("delete from challenges where role=?", (other,))
+                db.execute("delete from transfers where role=?", (other,))
+                version = ""
+            if name == "set_avatar":
+                image = params.get("image")
+                if not isinstance(image,str) or len(image)>100000:
+                    raise web.HTTPBadRequest()
+                if image:
+                    raw = base64.b64decode(image,validate=True)
+                    if not raw.startswith(bytes.fromhex("ffd8ff")) or not raw.endswith(bytes.fromhex("ffd9")):
+                        raise web.HTTPBadRequest()
+                    db.execute("insert or replace into avatars values (?,?)",(role,image))
+                else:
+                    db.execute("delete from avatars where role=?", (role,))
+            return 200,json.dumps(dict(version=version,avatars=dict(db.execute("select role,image from avatars")))).encode()
         if name == "unlink_phone":
             if json.loads(payload) != {}:
                 raise web.HTTPBadRequest()

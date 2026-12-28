@@ -917,13 +917,13 @@ private fun Book.detail(d: Debt, go: (String) -> Unit, save: (Book) -> Unit) {
         if (snapshot(d.id)?.data?.principal==null && d.id in bankHistory) {
             Caption("Разбивка остатка не подтверждена")
         } else if (d.card && d.limit>0) {
-            progress(balance, d.limit, color)
-            metric("Использовано из " + d.limit.rub(), percent(balance, d.limit))
+            progress(availableCredit(d), d.limit, color)
+            metric("Доступно из " + d.limit.rub(), percent(availableCredit(d), d.limit))
             val split = cardBalance(d)
             if (d.id !in bankHistory) MetricPair("Долг за покупки", money(split.purchases), "Долг за снятия", money(split.cash))
             if (split.cash > 0) Caption((if (contract(d).cashFirst) "Сначала погашаются снятия. " else "Сначала погашаются покупки. ") +
                 if (effective(d).cashRate == null) "Для снятий применена ставка покупок." else "Снятия рассчитаны по отдельной ставке.")
-            MetricPair("Доступный кредит", (d.limit-balance).rub(), "Свои средства", ownOnCard(d).rub())
+            MetricPair("Доступный кредит", availableCredit(d).rub(), "Свои средства", ownOnCard(d).rub())
         } else if (!d.card && d.initial>0) {
             progress(d.initial-balance, d.initial, positive)
             metric("Погашено из " + d.initial.rub(), percent(d.initial-balance, d.initial), positive)
@@ -1262,15 +1262,15 @@ private fun Book.debtList(go: (String) -> Unit) {
                         Text(d.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(liability(d).rub(), fontWeight = FontWeight.Bold)
                     }
-                    val amount = if(d.card) balance else d.initial - balance
+                    val amount = if(d.card) availableCredit(d) else d.initial - balance
                     val limit = if(d.card) d.limit else d.initial
-                    val label = if(d.card) "Использовано" else "Погашено"
+                    val label = if(d.card) "Доступно" else "Погашено"
                     Caption((if (limit>0) limit.rub()+"  ·  " else "") + if (rateKnown(d)) effective(d).rate.toLong().input()+" %" else "Ставка неизвестна")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (limit>0) Box(Modifier.weight(1f).semantics { contentDescription = label + " " + percent(amount, limit) }) {
                             progress(amount, limit, if (d.card) primary else positive)
                         }
-                        if (limit>0) Caption(percent(amount, limit))
+                        if (limit>0) Caption(label + " " + percent(amount, limit))
                     }
                     val next = due[d]
                     if (balance == 0L) Text("Нет долга", color = positive)

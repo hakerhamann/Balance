@@ -23,9 +23,13 @@ import ru.balance.domain.Book
 import ru.balance.storage.Document
 
 @Composable
-fun Avatar(initials: String, click: () -> Unit) {
+fun Avatar(initials: String, image: String? = null, click: () -> Unit) {
     Surface(onClick = click, shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Title(initials.take(2)) }
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            val bitmap = remember(image) { image?.let(::decodeAvatar) }
+            if (bitmap == null) Title(initials.take(2))
+            else Image(bitmap,"Аватар",Modifier.fillMaxSize())
+        }
     }
 }
 
@@ -179,7 +183,7 @@ private fun SharedFamily(vm: BalanceModel) {
         } else {
             Caption("Перед отвязкой телефона дождитесь отправки всех изменений.")
         }
-        if (vm.cloud.privateMode) UnlinkPhone(vm)
+        if (vm.cloud.privateMode) { PartnerControl(vm); UnlinkPhone(vm) }
         Link("Проверить обновления") { vm.network { vm.cloud.document.value?.let { vm.cloud.flush(it.space) } } }
     }
     Panel {
@@ -275,6 +279,8 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
             if (!vm.cloud.privateMode) if (doc.shared) Link("Выйти из аккаунта") { vm.network { vm.cloud.logout() } } else Link("Сменить режим") { vm.leave() }
         }
         "settings" -> Panel {
+            val activity = androidx.activity.compose.LocalActivity.current as? MainActivity
+            Link("Проверить обновление приложения") { activity?.checkRelease(true) }
             if (!demo) Item(Icons.Outlined.Notifications,"Банковские уведомления") { go("signals") }
             Item(Icons.Outlined.Person,"Профиль и доступ") { go("profile") }
             Item(Icons.Outlined.AccountBalance,"Счета и банки") { go("accounts") }
@@ -307,7 +313,7 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
                 book.members.forEachIndexed { index, name ->
                     if (index == 1) Icon(Icons.Outlined.Link, null, Modifier.align(Alignment.CenterVertically), tint = primary)
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Avatar(name.take(1)) { go("profile") }
+                        Avatar(name.take(1),vm.cloud.avatars.collectAsStateWithLifecycle().value[if (index+1==vm.cloud.slot) vm.cloud.role else vm.cloud.otherRole()]) { go("profile") }
                         Title(name)
                         Text(if (doc.shared) (if (index + 1 == vm.cloud.slot) "Мой профиль" else "Второй профиль") else if (index == 0) "Владелец" else "Участник")
                     }
@@ -332,6 +338,8 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
             Title("Семейная книга · версия ${doc.revision}")
             if (vm.cloud.privateMode) {
                 Title(book.members[vm.cloud.slot-1])
+                AvatarSettings(vm,doc.space)
+                PartnerControl(vm)
                 Caption("Перед сменой телефона дождитесь синхронизации и отвяжите это устройство.")
                 UnlinkPhone(vm)
             } else {

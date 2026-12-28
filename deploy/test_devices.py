@@ -1,6 +1,7 @@
 """Изолированная проверка шлюза и восстановления без доступа к VPS."""
 from contextlib import closing
 import asyncio
+import json
 import base64
 import concurrent.futures
 import secrets
@@ -79,6 +80,24 @@ class Gateway(unittest.TestCase):
             d.forward(ticket,'unlink_phone',b'{}')
         with d.connect() as db:
             self.assertTrue(d.authorize(db,other))
+
+    def test_partner(self):
+        wife = d.login(Phone().request())[1]['access_token']
+        husband = d.login(Phone().request("husband"))[1]['access_token']
+        def call(token,name,**args):
+            return json.loads(d.forward(token,name,json.dumps(args).encode())[1])
+        v = call(wife,"family_devices")["version"]
+        call(husband,"set_avatar",image="/9j/2Q==")
+        self.assertIn("husband",call(wife,"family_devices")["avatars"])
+        call(wife,"unlink_partner",version=v)
+        with self.assertRaises(web.HTTPForbidden):
+            call(husband,"family_devices")
+        second=d.login(Phone().request("husband"))[1]['access_token']
+        with self.assertRaises(web.HTTPConflict):
+            call(wife,"unlink_partner",version=v)
+        self.assertIn("husband",call(second,"family_devices")["avatars"])
+        call(second,"unlink_partner",version=call(second,"family_devices")["version"])
+        self.assertFalse(d.control("status","wife"))
 
     def test_orders(self):
         for order in (d.ROLES, d.ROLES[::-1]):

@@ -473,6 +473,8 @@ class Cloud(private val context: Context, private val local: Local, private val 
     }
 
     private suspend fun disconnect(reason: String) {
+        avatars.value = emptyMap()
+        partnerVersion.value = ""
         val prior = binding
         updates.value = null
         file.delete()
@@ -494,6 +496,37 @@ class Cloud(private val context: Context, private val local: Local, private val 
         last.value = 0
         status.value = reason
         active.value = false
+    }
+
+    val avatars = MutableStateFlow<Map<String,String>>(emptyMap())
+    val partnerVersion = MutableStateFlow("")
+    private suspend fun devices(name: String, args: JsonObjectBuilder.() -> Unit = {}) {
+        val result = rpc(name,args).jsonObject
+        avatars.value = result.getValue("avatars").jsonObject.mapValues { it.value.jsonPrimitive.content }
+        partnerVersion.value = result.getValue("version").jsonPrimitive.content
+    }
+
+    suspend fun refreshDevices() = withContext(Dispatchers.IO) {
+        lock.withLock { if (privateMode && binding?.family != null) devices("family_devices") }
+    }
+
+    suspend fun avatar(image: String, space: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            check(privateMode && account.space == space)
+            devices("set_avatar") { put("image",image) }
+        }
+    }
+
+    suspend fun unlinkPartner(version: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            check(privateMode && version.isNotEmpty())
+            try { devices("unlink_partner") { put("version",version) } }
+            catch (e: SupabaseException) {
+                if (e.status != 409) throw e
+                devices("family_devices")
+                throw FamilyLimit("Привязка изменилась. Проверьте телефон и повторите.")
+            }
+        }
     }
 
     suspend fun unlinkPhone() = withContext(Dispatchers.IO) {

@@ -110,8 +110,8 @@ android {
         applicationId = "ru.balance"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.4.2"
+        versionCode = 19
+        versionName = "1.4.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -158,6 +158,7 @@ dependencies {
     implementation(project(":storage"))
     implementation(platform(libs.bom))
     implementation(libs.activity)
+    implementation("androidx.fragment:fragment:1.8.6")
     implementation(libs.biometric)
     implementation(libs.work)
     implementation(libs.material)

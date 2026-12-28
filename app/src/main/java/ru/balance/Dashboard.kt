@@ -95,6 +95,11 @@ internal fun Book.Dashboard(go: (String) -> Unit, model: BalanceModel?) {
             progress(snapshot.repaid, snapshot.principal, positive)
             Caption("Погашено по кредитам и займам · " + percent(snapshot.repaid, snapshot.principal))
         } else Caption(if (snapshot.debt == 0L) "Нет задолженности" else "Долг по кредитным картам")
+        if (!hidden) debts.filter { it.card && it.limit>0 }.forEach { card ->
+            val left = availableCredit(card)
+            Caption(card.name + " · доступно " + money(left) + " из " + money(card.limit))
+            progress(left, card.limit)
+        }
     }
     CompactPanel {
         Row(verticalAlignment = Alignment.CenterVertically) {

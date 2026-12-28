@@ -63,7 +63,15 @@ internal fun rememberBankPicker(state: Imports): (BankSelection)->Unit {
     }
     return { request ->
         state.selection=request
-        runCatching { picker.launch(request.kind.intent()) }.onFailure {
+        runCatching { picker.launch(request.kind.intent()) }.recoverCatching {
+            picker.launch(Intent(Intent.ACTION_GET_CONTENT).apply {
+                type=request.kind.mime
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true)
+            })
+        }.recoverCatching {
+            picker.launch(Intent.createChooser(Intent(Intent.ACTION_GET_CONTENT).setType(request.kind.mime),"Выбрать файл"))
+        }.onFailure {
             state.selection=null
             state.message="Не удалось открыть системный выбор файлов"
         }

@@ -183,6 +183,7 @@ data class Book(
     }
 
     fun remaining(debt: Debt) = outstanding(debt).coerceAtLeast(0L)
+    fun availableCredit(debt: Debt) = (debt.limit - remaining(debt)).coerceAtLeast(0L)
     fun ownOnCard(debt: Debt) = if (debt.card) Math.addExact(snapshot(debt.id)?.data?.amount(Field.OWN) ?: 0L,
         Math.negateExact(outstanding(debt).coerceAtMost(0L))) else 0L
     val cash get() = Math.addExact(accounts.map(::balance).total(), debts.map(::ownOnCard).total())

@@ -13,6 +13,12 @@ class FinanceTest {
     private val card = loan.copy(type = "Кредитная карта", opening = 0, limit = 10_000, id = "k")
     private val book = Book(accounts = listOf(a, b), debts = listOf(loan, card))
 
+    @Test fun cardBarShowsUnusedLimit() {
+        assertEquals(10000L, book.availableCredit(card))
+        assertEquals(100L, book.availableCredit(card.copy(opening=9900L)))
+        assertEquals(0L, book.availableCredit(card.copy(opening=10100L)))
+    }
+
     @Test fun demoIsReconciledAndSerializable() {
         val sample = demo(LocalDate.parse("2026-01-01"))
         assertEquals(22_905_000L, sample.cash)

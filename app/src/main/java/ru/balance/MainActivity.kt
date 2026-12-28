@@ -42,6 +42,29 @@ class BalanceApp : Application(), SyncProvider {
 }
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
+    internal var updateRunning=false
+    private var avatarSpace: String? = null
+    private val avatarPicker=registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        val space=avatarSpace
+        avatarSpace=null
+        val uri=result.data?.data
+        if(result.resultCode==RESULT_OK && space!=null && uri!=null) {
+            lifecycleScope.launch {
+                checkJob?.join()
+                if(vm.cloud.document.value?.space==space) vm.network {
+                    vm.cloud.avatar(readAvatar(uri),space)
+                }
+            }
+        }
+    }
+
+    internal fun pickAvatar(space:String) {
+        avatarSpace=space
+        runCatching { avatarPicker.launch(android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).setType("image/*")) }
+            .recoverCatching { avatarPicker.launch(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).setType("image/*")) }
+            .onFailure { avatarSpace=null; vm.notice("Не удалось открыть галерею") }
+    }
+
     private val gate by viewModels<AppLock>()
     private val files by viewModels<BookFiles>()
     private lateinit var prompt: DevicePrompt
@@ -52,6 +75,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     override fun onStart() {
         gate.start()
         super.onStart()
+        checkRelease()
         if (BuildConfig.DEVICE_LOGIN) {
             checking = true
             checkJob = lifecycleScope.launch {
@@ -80,7 +104,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) checkRelease()
+
         if (savedInstanceState==null) vm.imports.receive(intent)
         if (intent.action in listOf(android.content.Intent.ACTION_SEND,android.content.Intent.ACTION_SEND_MULTIPLE))
             setIntent(android.content.Intent(this,MainActivity::class.java))
@@ -93,6 +117,11 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             val bankPicker = rememberBankPicker(vm.imports)
             val screens = rememberSaveableStateHolder()
             val family by vm.cloud.document.collectAsState()
+            LaunchedEffect(family?.space,checking) {
+                if (!checking && family!=null && BuildConfig.DEVICE_LOGIN) {
+                    try { vm.cloud.refreshDevices() } catch (_: java.io.IOException) { }
+                }
+            }
             if (BuildConfig.DEVICE_LOGIN && (checking || family == null)) {
                 val state by vm.state.collectAsStateWithLifecycle()
                 BalanceTheme("Системная") {
@@ -400,7 +429,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (route != root) IconButton(leave) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад") }
                             if (page == "home") {
-                                Avatar(doc.book.members.joinToString("") { it.take(1) }) { go("family") }
+                                Avatar(doc.book.members.joinToString("") { it.take(1) },vm.cloud.avatars.collectAsStateWithLifecycle().value[vm.cloud.role]) { go("family") }
                                 Spacer(Modifier.width(10.dp))
                             }
                             Column(Modifier.weight(1f)) {

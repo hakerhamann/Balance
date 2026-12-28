@@ -38,8 +38,17 @@ private fun fetch(url: String, limit: Int, target: File? = null): ByteArray {
 }
 
 @Suppress("DEPRECATION")
-internal fun MainActivity.checkRelease() {
+internal fun MainActivity.checkRelease(manual:Boolean=false) {
     if (BuildConfig.DEBUG || packageName != "ru.balance") return
+    val prefs=getSharedPreferences("release",0)
+    val now=System.currentTimeMillis()
+    if (!manual && now-prefs.getLong("last",0) in 0L..3600000L) return
+    if (updateRunning) return
+    updateRunning=true
+    fun feedback(message:String) {
+        if(manual) android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_LONG).show()
+    }
+    feedback("Проверяем GitHub…")
     lifecycleScope.launch {
         try {
             val file = withContext(Dispatchers.IO) {
@@ -79,7 +88,9 @@ internal fun MainActivity.checkRelease() {
                 require(requireNotNull(next.signatures).single() == requireNotNull(current.signatures).single())
                 require(requireNotNull(next.applicationInfo).flags and (ApplicationInfo.FLAG_DEBUGGABLE or ApplicationInfo.FLAG_TEST_ONLY) == 0)
                 apk
-            } ?: return@launch
+            }
+            prefs.edit().putLong("last",now).apply()
+            if(file==null) { feedback("Установлена последняя версия"); return@launch }
             if (isFinishing || isDestroyed) return@launch
             AlertDialog.Builder(this@checkRelease).setTitle("Доступно обновление")
                 .setMessage("Установить ${file.name} с сохранением данных?")
@@ -91,6 +102,7 @@ internal fun MainActivity.checkRelease() {
                         .onFailure { android.widget.Toast.makeText(this@checkRelease,"Установка недоступна",android.widget.Toast.LENGTH_LONG).show() }
                 }.show()
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { /* Работа с книгой не зависит от доступности GitHub. */ }
+        catch (_: Exception) { feedback("Не удалось проверить обновление. Повторите позже.") }
+        finally { updateRunning=false }
     }
 }
