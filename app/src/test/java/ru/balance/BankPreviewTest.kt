@@ -22,15 +22,15 @@ import ru.balance.domain.*
 class BankPreviewTest {
     @get:Rule val ui=createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun correctionsAndExclusion() {
+    @Test fun correctSingleProduct() {
         val x=BankParser.parse(listOf(Page("СберКарта;Основной долг 1250;На дату 10.02.2025")),"test").single()
         val book=Book(members=listOf("Муж","Жена"))
-        var item by mutableStateOf(ReviewItem(Proposal(x.data,""),1))
+        var item by mutableStateOf(ReviewItem(Proposal(x.data,"")))
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f,1.5f)) {
                 BalanceTheme("Тёмная") {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        ReviewCard(book,item,emptyList()) { item=it }
+                        ReviewCard(book,item) { item=it }
                     }
                 }
             }
@@ -43,7 +43,8 @@ class BankPreviewTest {
             check(item.proposal.data.principal==135000L && item.proposal.owner=="Жена")
             check(book.debts.isEmpty())
         }
-        tap("Исключить из пакета")
-        ui.onNodeWithText("Вернуть в пакет").assertExists()
+        tap("Свернуть")
+        ui.onNodeWithText("Все поля и исправления").assertExists()
+        ui.onNodeWithText("Исключить из пакета").assertDoesNotExist()
     }
 }

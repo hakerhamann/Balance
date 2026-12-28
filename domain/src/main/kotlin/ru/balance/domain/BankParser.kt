@@ -91,7 +91,8 @@ private open class Template(override val bank: Bank, pattern: String, val defaul
         "потребительск" in text || "сумма кредита" in text -> Product.LOAN
         else -> default
     }
-    override fun extract(pages: List<Page>, space: String): List<Candidate> {
+    override fun extract(pages: List<Page>, space: String) = extract(pages,space,false)
+    fun extract(pages: List<Page>, space: String, single: Boolean): List<Candidate> {
         val lines = pages.flatMap { page -> page.text.lines().flatMapIndexed { index,raw ->
             val cells=raw.split('|').map(::clean)
             val scheduleRow=cells.size>1 && (cells.first()=="дата" || bankDate(cells.first())!=null && datePattern.matchEntire(cells.first())!=null)
@@ -107,7 +108,7 @@ private open class Template(override val bank: Bank, pattern: String, val defaul
             else -> Source.SCREEN
         }
         val boundaries = lines.indices.filter { lines[it].first.matches(Regex("""(?:\d+[.)] )?(?:автокредит|потребительский кредит|кредитная карта|кредит №).*""")) }
-        val groups = if (boundaries.size > 1 && source == Source.CERTIFICATE)
+        val groups = if (!single && boundaries.size > 1 && source == Source.CERTIFICATE)
             boundaries.mapIndexed { i,start -> lines.take(boundaries.first()) + lines.subList(start,boundaries.getOrNull(i+1) ?: lines.size) }
             else listOf(lines)
         require(groups.size<=60)
@@ -219,6 +220,23 @@ object BankParser {
         Template(Bank.OZON,"ozon|озон банк",Product.CARD),
         Template(Bank.LOKO,"локо|loko",Product.AUTO))
     private val universal=Template(Bank.OTHER,"",null)
+    fun single(bank: Bank, pages: List<Page>, space: String): Candidate {
+        require(pages.size in 1..40 && pages.sumOf { it.text.length.toLong() }<=350000)
+        val adapter=adapters.single { it.bank==bank }
+        val text=clean(pages.joinToString("\n") { it.text })
+        require("рассрочк" !in text && !(bank==Bank.OZON && "потребительский кредит" in text && "карт" !in text))
+        val found=adapter.extract(pages,space,true).single()
+        val data=found.data
+        require(data.values.isNotEmpty() || data.points.isNotEmpty() || data.windows.isNotEmpty() || data.rules.isNotEmpty())
+        if ("Проверьте разные номера договоров" in found.warnings)
+            throw ImportConflict("В материалах разные номера договоров или счетов. Оставьте источники одного продукта.")
+        val warnings=found.warnings.toMutableList()
+        if (!adapter.detect(text) && adapters.any { it.detect(text) }) warnings+="Проверьте выбранный банк"
+        if (pages.mapNotNull { adapter.classify(clean(it.text)) }.distinct().size>1)
+            warnings+="Проверьте тип продукта во всех источниках"
+        return found.copy(warnings=warnings.distinct())
+    }
+
     fun parse(pages: List<Page>,space: String): List<Candidate> {
         require(pages.size in 1..40 && pages.sumOf { it.text.length.toLong() }<=350000)
         val text=clean(pages.joinToString("\n") { it.text })

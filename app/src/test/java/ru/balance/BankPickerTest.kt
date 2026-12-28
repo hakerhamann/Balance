@@ -51,6 +51,7 @@ class BankPickerTest {
     }
     @Before fun start() {
         state=Imports(ui.activity.applicationContext,scope)
+        state.bank=Bank.SBER
         ui.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                 val launch=rememberBankPicker(state)
@@ -95,10 +96,18 @@ class BankPickerTest {
         check(intent.hasCategory(Intent.CATEGORY_OPENABLE))
         result(Intent().setData(uri))
         ui.runOnIdle { unlocked=true }
+        awaitState { state.attachments.isNotEmpty() || state.problems.isNotEmpty() }
+        ui.runOnIdle {
+            check(state.items.isEmpty())
+            state.load(doc,listOf(Input(text="Дата документа 12.02.2025")),"",null)
+        }
+        awaitState { state.attachments.size==2 }
+        tap("Распознать продукт")
         awaitState { state.items.isNotEmpty() || state.problems.isNotEmpty() }
         ui.runOnIdle {
             check(state.problems.isEmpty()) { state.problems.toString() }
             val row=state.items.single().proposal
+            check(row.data[ru.balance.domain.Field.DOCUMENT]=="2025-02-12")
             check(row.data.principal==1250050L && doc.book.debts.isEmpty())
             val after=doc.book.applyBank(listOf(row.copy(verified=true)),doc.revision).book
             check(after.totalDebt==1250050L)
@@ -131,7 +140,9 @@ class BankPickerTest {
         clipboard.setPrimaryClip(ClipData.newPlainText("test","СберКарта;Основной долг 1250;На дату 10.02.2025"))
         tap("Вставить текст")
         check(state.items.isEmpty())
-        tap("Распознать текст")
+        tap("Прикрепить текст")
+        awaitState { state.attachments.isNotEmpty() }
+        tap("Распознать продукт")
         awaitState { state.items.isNotEmpty() }
         check(state.items.single().proposal.data.principal==125000L && doc.book.debts.isEmpty())
     }

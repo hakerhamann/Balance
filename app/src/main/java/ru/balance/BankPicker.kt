@@ -84,7 +84,7 @@ internal fun BankActions(doc: Document,link: String?,state: Imports) {
     val context=LocalContext.current
     var password by remember(doc.space) { mutableStateOf("") }
     var encrypted by remember(doc.space) { mutableStateOf(false) }
-    var text by remember(doc.space) { mutableStateOf<String?>(null) }
+    val text=state.textDraft
     val selection=state.selection
     val files=selection?.files
     LaunchedEffect(selection,files,doc.space,link) {
@@ -112,17 +112,20 @@ internal fun BankActions(doc: Document,link: String?,state: Imports) {
         // Never coerce URIs or intents and never read the clipboard on screen entry.
         val clip=runCatching { context.getSystemService(ClipboardManager::class.java).primaryClip }
             .getOrNull()?.takeIf { it.itemCount>0 }?.getItemAt(0)?.text
-        text=clip?.takeIf { it.length<=350000 }?.toString().orEmpty()
+        state.textDraft=clip?.takeIf { it.length<=350000 }?.toString().orEmpty()
         if (clip!=null && clip.length>350000) state.message="Слишком много текста. Вставьте фрагмент."
     }
     text?.let { value ->
         Caption("Оставьте только сведения о долге. Удалите личные данные и коды.")
-        OutlinedTextField(value,{ if(it.length<=350000) text=it },Modifier.fillMaxWidth(),
+        OutlinedTextField(value,{ if(it.length<=350000) state.textDraft=it },Modifier.fillMaxWidth(),
             label={ Text("Текст из банка") },minLines=3,maxLines=7)
-        if (value.isNotBlank()) Action("Распознать текст") {
+        if (value.isNotBlank()) Action("Прикрепить текст") {
             state.load(doc,listOf(Input(text=value)),"",link)
-            text=null
+            state.textDraft=null
         }
-        Link("Удалить текст") { text=null }
+        Link("Удалить текст") { state.textDraft=null }
+    }
+    if (state.attachments.isNotEmpty() && text==null && state.progress.isEmpty()) {
+        Action("Распознать продукт") { state.recognize(doc,link) }
     }
 }

@@ -14,7 +14,8 @@ import ru.balance.domain.*
 import ru.balance.storage.Document
 import java.time.LocalDate
 
-internal data class ReviewItem(val proposal: Proposal,val file: Int,val include: Boolean=true)
+internal data class ReviewItem(val proposal: Proposal)
+internal class Attachment(val label:String,val hash:String,val pages:List<Page>)
 internal class Imports(private val context: Context, private val scope: CoroutineScope) {
     var selection by mutableStateOf<BankSelection?>(null)
     var incoming by mutableStateOf<List<Input>>(emptyList())
@@ -26,7 +27,33 @@ internal class Imports(private val context: Context, private val scope: Coroutin
     var message by mutableStateOf("")
     private var job: Job?=null
     private var generation=0
-    private val seen=mutableSetOf<String>()
+    var bank by mutableStateOf<Bank?>(null)
+    var attachments by mutableStateOf<List<Attachment>>(emptyList())
+    var sharedInputs by mutableStateOf<List<Input>>(emptyList())
+    var draftLink by mutableStateOf<String?>(null)
+    var draftSpace by mutableStateOf<String?>(null)
+    var textDraft by mutableStateOf<String?>(null)
+
+    fun recognize(doc:Document, link:String?) {
+        val selected=bank ?: return
+        if (progress.isNotEmpty() || base!=doc || attachments.isEmpty() || draftLink!=link) return
+        val pages=attachments.flatMap { it.pages }.mapIndexed { i,page -> page.copy(number=i+1) }
+        val prefix=if (doc.shared) doc.space.substringBefore(":device:").substringAfterLast(':') else doc.space
+        val token=++generation
+        progress="Распознаём один продукт…"
+        message=""
+        job=scope.launch {
+            try {
+                val c=withContext(Dispatchers.Default) { BankParser.single(selected,pages,prefix) }
+                val target=doc.book.debts.find { it.id==link }
+                val owner=target?.owner?.takeIf { it in doc.book.members } ?: doc.book.members.singleOrNull().orEmpty()
+                items=listOf(ReviewItem(Proposal(c.data,owner,link,warnings=c.warnings)))
+            } catch(e:CancellationException) { throw e }
+            catch(e:ImportConflict) { message=e.message.orEmpty() }
+            catch(_:Exception) { message="Не удалось распознать продукт. Проверьте банк и добавьте сведения о долге." }
+            finally { if(token==generation) progress="" }
+        }
+    }
 
     @Suppress("DEPRECATION")
     fun receive(intent: Intent) {
@@ -48,7 +75,12 @@ internal class Imports(private val context: Context, private val scope: Coroutin
         generation++
         job?.cancel()
         job=null
-        seen.clear()
+        bank=null
+        attachments=emptyList()
+        sharedInputs=emptyList()
+        textDraft=null
+        draftSpace=null
+        draftLink=null
         progress=""
         problems=emptyList()
         items=emptyList()
@@ -59,7 +91,11 @@ internal class Imports(private val context: Context, private val scope: Coroutin
         if (all) undo=null
     }
     fun load(doc: Document, inputs: List<Input>, password: String, link: String?) {
-        if (progress.isNotEmpty() || inputs.isEmpty()) return
+        if (bank==null || progress.isNotEmpty() || inputs.isEmpty() || items.isNotEmpty()) return
+        if (draftSpace!=null && (draftSpace!=doc.space || draftLink!=link)) return
+        draftSpace=doc.space
+        draftLink=link
+        val seen=attachments.map { it.hash }.toMutableSet()
         if (inputs.size>MAX_FILES || seen.size+inputs.size>MAX_FILES) {
             problems=listOf("Выберите до 12 файлов за раз")
             return
@@ -68,7 +104,8 @@ internal class Imports(private val context: Context, private val scope: Coroutin
         base=doc
         message=""
         val token=++generation
-        val prefix=if (doc.shared) doc.space.substringBefore(":device:").substringAfterLast(':') else doc.space
+        problems=emptyList()
+        progress="Чтение…"
         job=scope.launch {
             val hashes=seen.toMutableSet()
             val offset=seen.size
@@ -79,14 +116,16 @@ internal class Imports(private val context: Context, private val scope: Coroutin
                     try {
                         val pages=BankInput(context).read(input,password,hashes)
                         if (pages.isEmpty()) { problems+="Файл $number уже выбран"; continue }
-                        val found=withContext(Dispatchers.Default) { BankParser.parse(pages,prefix) }
-                        if (found.isEmpty()) throw SourceError("Нет читаемых банковских полей")
-                        require(items.size+found.size<=60)
-                        val target=doc.book.debts.find { it.id==link }
-                        items+=found.map { c ->
-                            val owner=target?.owner?.takeIf { it in doc.book.members } ?: doc.book.members.singleOrNull().orEmpty()
-                            ReviewItem(Proposal(c.data,owner,link,warnings=c.warnings),number)
+                        if (attachments.sumOf { it.pages.size }+pages.size>40 ||
+                            attachments.sumOf { a -> a.pages.sumOf { it.text.length } }+pages.sumOf { it.text.length }>350000)
+                            throw SourceError("Для одного продукта доступно до 40 страниц и 350 000 символов")
+                        val label=when {
+                            input.text!=null -> "Текст"
+                            input.kind==BankFile.PDF -> "PDF"
+                            input.kind==BankFile.IMAGE -> "Скриншот"
+                            else -> "Документ"
                         }
+                        attachments+=Attachment(label,(hashes-seen).single(),pages)
                         seen.addAll(hashes)
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
@@ -106,30 +145,19 @@ internal class Imports(private val context: Context, private val scope: Coroutin
 }
 
 @Composable
-internal fun ReviewCard(book: Book, item: ReviewItem, related: List<Pair<Int,ReviewItem>>, update: (ReviewItem)->Unit) {
+internal fun ReviewCard(book: Book, item: ReviewItem, update: (ReviewItem)->Unit) {
     val p=item.proposal
     val x=p.data
     var expand by remember { mutableStateOf(false) }
     fun change(data: BankData) = update(item.copy(proposal=p.copy(data=data,verified=false)))
     Panel {
         Title("${x.bank.title} · ${x.product.title}")
-        Caption("Файл ${item.file} · ${x.source.title} · ${x.day ?: "дата не указана"}")
-        Link(if (item.include) "Исключить из пакета" else "Вернуть в пакет") { update(item.copy(include=!item.include)) }
-        if (!item.include) return@Panel
+        Caption("Состояние на ${x.day ?: "уточните дату"}")
         val owners=book.members
         if (owners.size>1) {
             Text("Владелец")
             owners.forEach { owner ->
                 FilterChip(p.owner==owner,{ update(item.copy(proposal=p.copy(owner=owner,link=null,group=null,verified=false))) },{ Text(owner) })
-            }
-        }
-        if (related.isNotEmpty()) {
-            Caption("Несколько экранов одного обязательства можно связать вручную")
-            related.forEach { (index,other) ->
-                val group="row-$index"
-                FilterChip(p.group==group,{
-                    update(item.copy(proposal=p.copy(group=if (p.group==group) null else group,link=null,verified=false)))
-                },{Text("К строке ${index+1} · файл ${other.file} · ${other.proposal.data.total?.let(::money).orEmpty()}")})
             }
         }
         val exact=book.matches(x,p.owner).singleOrNull()
@@ -144,7 +172,6 @@ internal fun ReviewCard(book: Book, item: ReviewItem, related: List<Pair<Int,Rev
         }
         val old=target?.let { book.snapshot(it.id)?.data }
         Title(when {
-            p.group!=null -> "Объединить с выбранной строкой"
             target==null -> "Новая карточка"
             book.observations(target.id).any { it.data.fingerprint==x.fingerprint } -> "Повтор · будет пропущен"
             x.day!=null && x.day!! < old?.day.orEmpty() -> "Устаревший снимок"
@@ -159,9 +186,6 @@ internal fun ReviewCard(book: Book, item: ReviewItem, related: List<Pair<Int,Rev
         x.errors().forEach { Text(it,color=MaterialTheme.colorScheme.error) }
         Link(if (expand) "Свернуть" else "Все поля и исправления") { expand=!expand }
         if (expand) {
-            Bank.entries.filter { it!=Bank.OTHER }.forEach { bank ->
-                FilterChip(x.bank==bank,{ change(x.copy(bank=bank,tokens=emptyMap())) },{ Text(bank.title) })
-            }
             Product.entries.forEach { type ->
                 FilterChip(x.product==type,{ change(x.copy(product=type)) },{ Text(type.title) })
             }
@@ -200,16 +224,47 @@ internal fun ImportPage(doc: Document,vm: BalanceModel,link: String?) {
         onDispose { if (doc.space=="demo" && state.base==null) window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
     }
     Panel {
-        Title("Документы и снимки")
-        Caption("До 12 файлов по 12 МиБ. Распознавание на телефоне. Оригиналы не сохраняются.")
-        if (state.progress.isEmpty()) {
-            BankActions(doc,link,state)
+        val bank=state.bank
+        if (state.draftSpace!=null && (state.draftSpace!=doc.space || state.draftLink!=link)) {
+            Text("Открыт другой черновик. Завершите его или начните заново.")
+            Link("Удалить прежний черновик") { state.clear() }
+            return@Panel
+        }
+        if (bank==null) {
+            Title("Выберите банк")
+            Caption("За один раз можно добавить один кредит или одну карту.")
+            Bank.entries.filter { it!=Bank.OTHER }.forEach { choice ->
+                Action(choice.title) {
+                    state.draftLink=link
+                    state.draftSpace=doc.space
+                    state.bank=choice
+                    val shared=state.sharedInputs
+                    state.sharedInputs=emptyList()
+                    if (shared.isNotEmpty()) state.load(doc,shared,"",link)
+                }
+            }
         } else {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(state.progress)
+            Title(bank.title)
+            Caption("Все материалы относятся к одному продукту. Можно сочетать PDF, скриншоты и текст.")
+            if (state.progress.isNotEmpty()) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(state.progress)
+            } else if (state.items.isEmpty()) {
+                Caption("До 12 вложений по 12 МиБ, всего до 40 страниц. Оригиналы не сохраняются.")
+                state.attachments.forEachIndexed { index,a ->
+                    Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("${index+1}. ${a.label} · стр. ${a.pages.size}",Modifier.weight(1f))
+                        Link("Убрать") { state.attachments=state.attachments-a;state.message="" }
+                    }
+                }
+                BankActions(doc,link,state)
+            } else {
+                Caption("Учтено источников · ${state.attachments.size}")
+                Link("Изменить материалы и сбросить правки") { state.items=emptyList();state.message="" }
+            }
         }
         state.problems.forEach { Text(it) }
-        if (state.base!=null) Link("Отменить и удалить черновик") { state.clear() }
+        if (state.bank!=null) Link("Начать заново") { state.clear() }
         if (state.message.isNotEmpty()) Text(state.message)
         state.undo?.takeIf { it.second.space==doc.space }?.let { (before,after) ->
             if (after==doc) Link("Отменить последнее применение") { vm.undoImport(before,after) }
@@ -226,29 +281,11 @@ internal fun ImportPage(doc: Document,vm: BalanceModel,link: String?) {
         }
         return
     }
-    state.items.forEachIndexed { index,item ->
-        val related=state.items.mapIndexedNotNull { j,other ->
-            if (other.include && other.proposal.data.total!=null && other.proposal.owner==item.proposal.owner &&
-                other.proposal.data.bank==item.proposal.data.bank && other.proposal.data.product==item.proposal.data.product &&
-                (item.proposal.data.total==null || j<index) && other.proposal.group==null) j to other else null
-        }
-        key(index) { ReviewCard(doc.book,item,related) { replacement ->
-            state.items=state.items.toMutableList().apply { set(index,replacement) }
-        } }
-    }
-    val grouped=state.items.filter { it.include }.mapNotNull { it.proposal.group }.toSet()
-    val selected=state.items.mapIndexedNotNull { i,item ->
-        when {
-            !item.include -> null
-            "row-$i" in grouped -> item.proposal.copy(group="row-$i")
-            else -> item.proposal
-        }
-    }
-    if (selected.isNotEmpty() && state.progress.isEmpty()) {
-        Caption("Снимок заменяет расчётную базу на конец указанного дня. Более ранние проводки сохраняются. Деньги со счёта не списываются.")
-        Action("Подтвердить пакет · ${selected.size}") { if (grouped.any { g -> selected.count { it.group==g }<2 })
-                state.message="Проверьте связи исключённых строк"
-            else vm.confirmImport(doc,selected) }
+    if(state.draftSpace!=doc.space || state.draftLink!=link) return
+    state.items.singleOrNull()?.let { item ->
+        ReviewCard(doc.book,item) { replacement -> state.items=listOf(replacement) }
+        Caption("До подтверждения книга не изменится. Состояние долга учитывается на конец указанного дня.")
+        Action("Подтвердить импорт") { vm.confirmImport(doc,item.proposal) }
     }
 }
 
@@ -256,7 +293,7 @@ internal fun ImportPage(doc: Document,vm: BalanceModel,link: String?) {
 internal fun Book.BankSummary(d: Debt,go: (String)->Unit) {
     val rows=observations(d.id)
     Panel {
-        Link("Обновить из банка") { go("import:"+d.id) }
+        Link("Умный импорт") { go("import:"+d.id) }
         if (rows.isEmpty()) return@Panel
         val state=snapshot(d.id)
         Title("Банковская сверка")

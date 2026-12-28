@@ -214,26 +214,25 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
         mutable.update { it.copy(doc=next) }
         return next
     }
-    internal fun confirmImport(doc: Document, rows: List<Proposal>) = network {
-        check(imports.base==doc)
+    internal fun confirmImport(doc: Document, proposal: Proposal) = network {
+        check(imports.base==doc && imports.items.singleOrNull()?.proposal==proposal)
         val plan = try {
             withContext(Dispatchers.Default) {
-                doc.book.applyBank(rows.sortedByDescending { it.data.total!=null },doc.revision)
+                doc.book.applyBank(listOf(proposal),doc.revision)
             }
         } catch (e: ImportConflict) {
             imports.message=e.message.orEmpty()
             return@network
         } catch (_: IllegalArgumentException) {
-            imports.message="Сверьте банк, владельца, остаток, дату и привязку. Подтвердите замечания в карточках."
+            imports.message="Сверьте банк, владельца, остаток, дату и привязку. Проверьте замечания в карточке."
             return@network
         }
         if (plan.book!=doc.book) {
             val after=saveChecked(doc,plan.book)
             imports.undo=doc to after
         }
-        val ignored=imports.items.count { !it.include }
         imports.clear()
-        imports.message="Создано · ${plan.created}   Обновлено · ${plan.updated}   Пропущено · ${plan.skipped+ignored}"
+        imports.message="Создано · ${plan.created}   Обновлено · ${plan.updated}   Пропущено · ${plan.skipped}"
     }
     internal suspend fun restoreUndo(doc: Document) {
         if (imports.undo!=null || doc.book.bankHistory.isEmpty()) return
@@ -252,7 +251,7 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
     init {
         viewModelScope.launch {
             cloud.signedIn.collect { signed ->
-                if (!signed && (imports.selection!=null || imports.base?.shared==true || imports.undo?.first?.shared==true)) imports.clear(true)
+                if (!signed && (imports.selection!=null || imports.draftSpace?.startsWith("cloud:")==true || imports.base?.shared==true || imports.undo?.first?.shared==true)) imports.clear(true)
             }
         }
         val space = handle.get<String>("space")
@@ -401,7 +400,10 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                 if (inputs.isNotEmpty()) {
                     vm.imports.incoming=emptyList()
                     go("import")
-                    vm.imports.load(doc,inputs,"",null)
+                    if (vm.imports.bank==null) vm.imports.sharedInputs=inputs
+                    else if (vm.imports.items.isEmpty() && vm.imports.draftLink==null)
+                        vm.imports.load(doc,inputs,"",null)
+                    else vm.imports.message="Завершите черновик и отправьте файлы повторно"
                 }
             }
             LaunchedEffect(vm.showReminders, doc.space) {

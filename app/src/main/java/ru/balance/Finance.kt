@@ -403,7 +403,7 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
         "cycle" -> if (debt?.card == true) CycleForm(debt, finish)
         "statements" -> if (debt?.card == true) Statements(debt, save, go)
         "addDebt","editDebt" -> {
-            if (page=="addDebt") Link("Из документов или скриншотов") { go("import") }
+            if (page=="addDebt") Link("Умный импорт") { go("import") }
             debtForm(debt,finish)
         }
         "debt" -> if(debt!=null) detail(debt,go,save)
@@ -1289,7 +1289,7 @@ private fun Book.debtList(go: (String) -> Unit) {
         }
     }
     Action("Добавить долг") { go("addDebt") }
-    Link("Из документов или скриншотов") { go("import") }
+    Link("Умный импорт") { go("import") }
     OutlinedButton({ go("plan") }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium) {
         Icon(Icons.AutoMirrored.Rounded.TrendingDown, null)
         Spacer(Modifier.width(8.dp))
