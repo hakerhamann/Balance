@@ -17,10 +17,10 @@ class NavigationTest {
     @Test fun tabsAndNestedRoutes() {
         demo()
         ui.onNodeWithText("Долги").performClick()
-        ui.onNodeWithText("План погашения").performClick()
+        ui.onNodeWithText("План погашения").performScrollTo().performClick()
         ui.onNodeWithText("Лавина").assertExists()
         ui.onNodeWithText("Ещё").performClick()
-        ui.onNodeWithText("Мы вместе").performClick()
+        ui.onNodeWithText("Мы вместе").performScrollTo().performClick()
         ui.onNodeWithText("Анна").assertExists()
         ui.onNodeWithText("Долги").performClick()
         ui.onNodeWithText("Лавина").assertExists()
