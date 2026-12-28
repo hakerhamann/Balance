@@ -7,7 +7,7 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven("https://jitpack.io") {
-            content { includeModule("com.github.adaptech-cz.Tesseract4Android", "tesseract4android") }
+            content { includeModule("cz.adaptech.tesseract4android", "tesseract4android") }
             metadataSources { artifact() }
         }
     }

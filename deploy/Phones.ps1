@@ -1,14 +1,15 @@
 ﻿param([switch]$Check)
 $ErrorActionPreference='Stop'
-function Invoke-BalancePhone([ValidateSet('status','release')]$Action,[ValidateSet('wife','husband')]$Role,[string]$Lease='') {
+function Invoke-BalancePhone([ValidateSet('status','release','transfer')]$Action,[ValidateSet('wife','husband')]$Role,[string]$Lease='') {
     if ($Action -eq 'release' -and $Lease -notmatch '^[a-f0-9]{32}$') {throw 'lease'}
+    if ($Action -eq 'transfer' -and $Lease -cnotmatch '^[a-f0-9]{16}$'){throw 'code'}
     $lines=Get-Content "$HOME/Desktop/Доступ к VPS.txt" -Encoding UTF8
     $address=$lines[0].Trim()
     if ($address -notmatch '^[0-9.]+$' -or $lines[1].Trim() -ne 'root'){throw 'address'}
     $env:SSH_ASKPASS_REQUIRE='force'
     $env:SSH_ASKPASS="$PSScriptRoot\AskBalance.cmd"
     $env:DISPLAY=':0'
-    $response="$Action $Role $Lease" | & "$env:SystemRoot\System32\OpenSSH\ssh.exe" -T -o StrictHostKeyChecking=yes -o NumberOfPasswordPrompts=1 -o ConnectTimeout=10 "root@$address" 'cd /opt/balance-https && python3 -c ''import devices,sys,json; print(json.dumps(devices.control(*sys.stdin.readline().split())))''' 2>&1
+    $response="$Action $Role $Lease" | & "$env:SystemRoot\System32\OpenSSH\ssh.exe" -T -o StrictHostKeyChecking=yes -o NumberOfPasswordPrompts=1 -o ConnectTimeout=10 "root@$address" 'cd /opt/balance-https && PYTHONPATH=/opt/balance-https/libs141 python3 -B -c ''import devices,sys,json; a,*args=sys.stdin.readline().split(); print(json.dumps(devices.transfer(*args) if a=="transfer" else devices.control(a,*args)))''' 2>&1
     if($LASTEXITCODE){throw 'ssh'}
     return ("$response" | ConvertFrom-Json)
 }
@@ -19,12 +20,14 @@ Add-Type -AssemblyName PresentationFramework
 <TextBlock Text="Доступ к семейной книге" FontWeight="SemiBold" FontSize="23" Margin="0,0,0,16"/>
 <ComboBox Name="Role" Padding="8" SelectedIndex="0"><ComboBoxItem>Жена</ComboBoxItem><ComboBoxItem>Муж</ComboBoxItem></ComboBox>
 <TextBlock Name="Info" TextWrapping="Wrap" Margin="0,12" Foreground="#155760"/>
+<TextBox Name="Prefix" MaxLength="16" Padding="6" ToolTip="Идентификатор переноса из нового приложения"/>
+<Button Name="Transfer" Content="Перенести роль с версии 1.3.1" Padding="8" Margin="0,6"/>
 <Button Name="Release" Content="Отвязать телефон" Padding="8" Margin="0,10" Foreground="#9C2626"/>
 <Button Name="Refresh" Content="Обновить статус" Padding="6"/>
 </StackPanel></Window>
 "@
 $window=[Windows.Markup.XamlReader]::Load([Xml.XmlNodeReader]::new($layout))
-foreach($id in 'Role','Info','Release','Refresh'){
+foreach($id in 'Role','Info','Prefix','Transfer','Release','Refresh'){
     $element=$window.FindName($id)
     if(!$element){throw 'layout'}
     Set-Variable -Name "ui$id" -Value $element
@@ -57,6 +60,17 @@ function Update-BalancePhone($action) {
 }
 $uiRole.Add_SelectionChanged({Update-BalancePhone status})
 $uiRefresh.Add_Click({Update-BalancePhone status})
+$uiTransfer.Add_Click({
+    $value=$uiPrefix.Text.Trim().ToLowerInvariant()
+    if($value -notmatch '^[a-f0-9]{16}$'){$uiInfo.Text='Введите 16 символов со своего нового телефона.';return}
+    if([Windows.MessageBox]::Show("Старая книга синхронизирована? Перенести роль на телефон, показывающий $value?",'Баланс','YesNo','Warning','No') -ne 'Yes'){return}
+    try {
+        $null=Invoke-BalancePhone transfer (@('wife','husband')[$uiRole.SelectedIndex]) $value
+        $uiPrefix.Clear()
+        Update-BalancePhone status
+        $uiInfo.Text='Перенос подтверждён. Снова нажмите роль на телефоне.'
+    } catch {$uiInfo.Text='Проверьте роль и идентификатор. Повторите запрос на телефоне.'}
+})
 $uiRelease.Add_Click({Update-BalancePhone release})
 $window.Add_ContentRendered({Update-BalancePhone status})
 $null=$window.ShowDialog()

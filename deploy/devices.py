@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 ROOT = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/balance-devices"))
 ROLES = ("husband", "wife")
 KONG = "http://172.30.113.13:8000"
-RPC = ("device_profile", "device_theme", "read_book", "save_book")
+RPC = ("current_family","device_profile", "device_theme", "read_book", "save_book")
 # Внешние сессии непрозрачны. JWT и refresh_token Auth не выдаются телефону.
 tickets = {}
 
@@ -58,6 +58,7 @@ def initialize():
         for table in ("sessions", "requests"):
             if db.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone():
                 db.execute(f"delete from {table}")
+        db.execute("create table if not exists transfers(role text, pub text primary key, phone text, install text, expires integer, lease text)")
         db.execute("create table if not exists challenges(nonce text primary key, role text, expires integer)")
         db.execute("delete from challenges")
 
@@ -75,6 +76,40 @@ def control(action, role, lease=None):
         db.execute("delete from paired where role=?", (role,))
         db.execute("delete from challenges where role=?", (role,))
         return {}
+
+
+def transfer(role, prefix):
+    if role not in ROLES or not re.fullmatch("[0-9a-f]{16}",prefix):
+        raise ValueError()
+    with connect() as db:
+        db.execute("begin immediate")
+        rows=db.execute("select * from transfers where role=? and substr(pub,1,16)=? and expires>?",(role,prefix,time.time())).fetchall()
+        if len(rows)!=1:
+            raise ValueError()
+        r=rows[0]
+        if db.execute("update paired set pub=?,phone=?,install=?,legacy=0,lease=?,bound=? where role=? and legacy=1 and pub is null and lease=?",
+            (r["pub"],r["phone"],r["install"],secrets.token_hex(16),int(time.time()),role,r["lease"])).rowcount!=1:
+            raise ValueError()
+        db.execute("delete from transfers where role=?",(role,))
+
+
+def legacy_login(body):
+    role=body.get("role")
+    token=body.get("token","")
+    if role not in ROLES or not re.fullmatch("[0-9a-f]{64}",token):
+        raise ValueError()
+    with connect() as db:
+        db.execute("begin immediate")
+        row=db.execute("select lease from paired where role=? and phone=? and legacy=1 and pub is null",(role,digest(token))).fetchone()
+        if not row:
+            return 403, {}
+        jwt,user,ttl=authenticate(role)
+        ticket=secrets.token_hex(32)
+        for k,item in list(tickets.items()):
+            if item[0]==role or item[2]<=time.time():
+                tickets.pop(k,None)
+        tickets[digest(ticket)]=(role,row["lease"],time.time()+ttl,jwt)
+        return 200,{"access_token":ticket,"refresh_token":"device","expires_in":ttl,"user":{"id":user}}
 
 
 def challenge(role):
@@ -142,6 +177,10 @@ def login(body):
             if (len(rows)!=1 or r["role"]!=role or r["phone"]!=phone or
                     r["pub"] not in (None,pub) or r["install"] not in (None,install) or
                     (mode=="resume" and r["pub"] and body.get("lease")!=r["lease"] and not (r["legacy"] and not body.get("lease")))):
+                if mode=="claim" and len(rows)==1 and r["role"]==role and r["legacy"] and not r["pub"]:
+                    db.execute("delete from transfers where expires<=?",(now,))
+                    db.execute("insert or replace into transfers values(?,?,?,?,?,?)",(role,pub,phone,install,now+600,r["lease"]))
+                    return 403, {"code":"transfer_"+pub[:16]}
                 return 403, {"code":"occupied" if mode=="claim" else "42501"}
             lease = r["lease"]
         elif mode == "resume":
@@ -181,10 +220,12 @@ def forward(ticket, name, payload):
     with connect() as db:
         db.execute("begin immediate")
         jwt = authorize(db,ticket,True)
-        req = urllib.request.Request(KONG+"/rest/v1/rpc/"+name, payload,
+        req = urllib.request.Request(KONG+"/rest/v1/rpc/"+("device_profile" if name=="current_family" else name), payload,
             {"Content-Type":"application/json","Authorization":"Bearer "+jwt,"apikey":credentials()["key"]})
         try:
             with urllib.request.urlopen(req,timeout=12) as res:
+                if name=="current_family":
+                    return res.status,json.dumps(json.load(res)["family"]).encode()
                 return res.status,res.read()
         except urllib.error.HTTPError as error:
             return error.code,error.read()
@@ -278,7 +319,7 @@ async def device(request):
     body = json.loads(raw)
     if request.path.endswith("/challenge"):
         return web.json_response(await asyncio.to_thread(challenge,body["role"]))
-    status,data = await asyncio.to_thread(login,body)
+    status,data = await asyncio.to_thread(legacy_login if request.path=="/device/v1/login" else login,body)
     return web.json_response(data,status=status)
 
 
@@ -292,6 +333,7 @@ async def rpc(request):
 def application():
     app = web.Application(middlewares=[errors],client_max_size=2*1024*1024)
     app["hits"]=[]
+    app.router.add_post("/device/v1/login",device)
     app.router.add_post("/device/v2/challenge",device)
     app.router.add_post("/device/v2/login",device)
     app.router.add_post("/rest/v1/rpc/{name}",rpc)

@@ -328,6 +328,6 @@ fun Options(page: String, doc: Document, vm: BalanceModel, theme: String, go: (S
         }
         "security" -> SecurityOptions()
         "export" -> if (!doc.shared) ExportOptions(doc)
-        "about" -> Panel { Title("Баланс · 1.4.0"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
+        "about" -> Panel { Title("Баланс · ${BuildConfig.VERSION_NAME}"); Text("Предварительные расчёты могут отличаться от графика банка. Проверяйте условия договора.") }
     }
 }

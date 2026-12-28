@@ -148,7 +148,7 @@ tasks.matching { it.name in setOf("preReleaseBuild", "packageRelease", "packageR
 }
 dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
-    implementation("com.github.adaptech-cz.Tesseract4Android:tesseract4android:4.9.0@aar")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0@aar")
     testImplementation(platform(libs.bom))
     testImplementation(libs.composeTest)
     testImplementation(libs.robolectric)

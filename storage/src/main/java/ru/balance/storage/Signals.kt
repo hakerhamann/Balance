@@ -1,7 +1,8 @@
 package ru.balance.storage
 
 import android.content.Context
-import android.util.AtomicFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.serialization.*
 import kotlinx.serialization.json.Json
 import ru.balance.domain.*
@@ -12,15 +13,17 @@ import java.io.File
 
 /** Один разрешённый контекст на установку. Сырой текст никогда не сериализуется. */
 class Signals internal constructor(context: Context,private val vault: Vault) {
-    private val file=AtomicFile(File(context.noBackupFilesDir,"signals"))
+    private val file=File(context.noBackupFilesDir,"signals")
     private val aad="balance-signals-1"
-    @Synchronized private fun read(): Inbox = if (!file.baseFile.exists()) Inbox() else
-        Json.decodeFromString(vault.unseal(file.readFully(),aad).decodeToString())
+    @Synchronized private fun read(): Inbox = if (!file.exists()) Inbox() else
+        Json.decodeFromString(vault.unseal(file.readBytes(),aad).decodeToString())
     private fun write(next: Inbox) {
         val bytes=vault.seal(Json.encodeToString(next).toByteArray(),aad)
-        val stream=file.startWrite()
-        try { stream.write(bytes); file.finishWrite(stream) }
-        catch (e: Exception) { file.failWrite(stream); throw e }
+        val tmp=File.createTempFile("signals",".tmp",file.parentFile)
+        try {
+            tmp.outputStream().use { it.write(bytes); it.fd.sync() }
+            Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING)
+        } finally { tmp.delete() }
     }
     @Synchronized fun view(space: String) = read().takeIf { it.scope==space } ?: Inbox()
     @Synchronized fun configure(space: String, packages: Map<String,Bank>) {

@@ -1,4 +1,5 @@
 """Изолированная проверка шлюза и восстановления без доступа к VPS."""
+from contextlib import closing
 import asyncio
 import base64
 import concurrent.futures
@@ -47,6 +48,24 @@ class Gateway(unittest.TestCase):
             self.addCleanup(mock.stop)
         d.initialize()
 
+    def test_transfer(self):
+        old,new=Phone(),Phone()
+        with d.connect() as db:
+            db.execute("insert into paired(role,phone,legacy,lease) values('wife',?,1,'prior')",(d.digest(old.token),))
+        body=dict(role='wife',token=old.token)
+        self.assertEqual(d.legacy_login(body)[0],200)
+        code,answer=d.login(new.request())
+        self.assertEqual(code,403)
+        self.assertEqual(d.legacy_login(body)[0],200)
+        prefix=answer['code'].removeprefix('transfer_')
+        with self.assertRaises(ValueError):
+            d.transfer('husband',prefix)
+        d.transfer('wife',prefix)
+        self.assertEqual(d.legacy_login(body)[0],403)
+        self.assertEqual(d.login(new.request())[0],200)
+        with self.assertRaises(ValueError):
+            d.transfer('wife',prefix)
+
     def test_orders(self):
         for order in (d.ROLES, d.ROLES[::-1]):
             for role in order:
@@ -86,7 +105,7 @@ class Gateway(unittest.TestCase):
                 insert into requests values('old');''')
             db.execute("insert into paired values('wife',?)",(d.digest(old.token),))
         snapshot(d.ROOT/'devices.db',d.ROOT/'copy.db')
-        with sqlite3.connect(d.ROOT/'copy.db') as copy:
+        with closing(sqlite3.connect(d.ROOT/'copy.db')) as copy:
             self.assertEqual(copy.execute('pragma integrity_check').fetchone()[0],'ok')
             self.assertEqual(copy.execute('select phone from paired').fetchone()[0],d.digest(old.token))
         d.initialize()

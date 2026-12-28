@@ -80,6 +80,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) checkRelease()
         if (savedInstanceState==null) vm.imports.receive(intent)
         if (intent.action in listOf(android.content.Intent.ACTION_SEND,android.content.Intent.ACTION_SEND_MULTIPLE))
             setIntent(android.content.Intent(this,MainActivity::class.java))
@@ -266,7 +267,8 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
                 val reason = when (e) {
                     is ru.balance.storage.FamilyLimit -> e.message.orEmpty()
                     is SupabaseException -> if (cloud.privateMode) {
-                        if (e.code == "occupied") "Эта роль уже используется на другом телефоне"
+                        if (e.code.matches(Regex("transfer_[0-9a-f]{16}"))) "Перенос устройства · "+e.code.removePrefix("transfer_")
+                        else if (e.code == "occupied") "Эта роль уже используется на другом телефоне"
                         else "Проверьте подключение и повторите попытку."
                     } else "Проверьте данные для входа, приглашение и права доступа."
                     is java.io.IOException -> "Нет сети или сервер временно недоступен. Повторите попытку."

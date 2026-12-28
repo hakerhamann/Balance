@@ -40,8 +40,10 @@ def check_apk(path, version, code, endpoint, public_key, root):
     fingerprints = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})", signed, re.M)
     require(len(fingerprints) == 1, "Не удалось однозначно определить сертификат APK")
     with ZipFile(path) as apk:
-        require("res/raw/balance_ca.crt" in apk.namelist(), "Нет корня частной сборки")
-        require(apk.read("res/raw/balance_ca.crt") == root, "Корень отличается от указанного BALANCE_CA")
+        table = tool("aapt", "dump", "--values", "resources", str(path))
+        names = re.findall(r'ru.balance:raw/balance_ca: [^\n]*\n\s*\(string(?:8|16)\) "(res/[^"]+)"', table)
+        require(len(names)==1 and names[0] in apk.namelist(), "Нет корня частной сборки")
+        require(apk.read(names[0]) == root, "Корень отличается от указанного BALANCE_CA")
         values = {endpoint.encode(), public_key.encode()}
         for name in apk.namelist():
             if re.fullmatch(r"classes[0-9]*\.dex", name):
