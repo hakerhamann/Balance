@@ -24,6 +24,17 @@ begin
             if jsonb_typeof(data) is distinct from 'object' or
                 observation-array['batch','revision','importedAt','data','calculated','original']<>'{}' or
                 coalesce(observation->>'batch','') !~ '^[a-f0-9-]{36}$' or
+                exists(select from jsonb_each_text(observation - array['batch','data','original'])
+                       where value !~ '^-?[0-9]{1,19}$') or
+                (observation ? 'original' and jsonb_typeof(observation->'original') <> 'boolean') or
+                exists(select from jsonb_array_elements_text(data->'rules')
+                       where value not in ('NOT_BILLED','ON_EXCESS','ON_ALL','FLOATING','ANNUITY','DIFFERENTIATED','ON_DEMAND','DEFERRED')) or
+                exists(select from jsonb_each(data->'evidence') e, lateral jsonb_each_text(e.value) f
+                       where f.value !~ '^(true|false|[0-9]{1,9})$') or
+                exists(select from jsonb_array_elements(data->'windows') w, lateral jsonb_each_text(w.value) f
+                       where f.value !~ '^(PURCHASES|REFINANCE|OTHER|[0-9-]{1,19})$') or
+                exists(select from jsonb_array_elements(data->'points') p, lateral jsonb_each_text(p.value) f
+                       where f.value !~ '^(true|false|[0-9-]{1,19})$') or
                 data-array['bank','product','source','values','tokens','masks','windows','points','rules','evidence']<>'{}' or
                 coalesce(data->>'bank','') not in ('SBER','ALFA','OZON','LOKO') or
                 coalesce(data->>'product','') not in ('LOAN','CARD','AUTO') or

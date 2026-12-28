@@ -206,7 +206,7 @@ fun Book.applyBank(batch: List<Proposal>, revision: Long, now: Long = System.cur
         val cutoff = day ?: x[EFFECTIVE] ?: x[SIGNED]
         if (x.total != null) {
             checkImport(day != null && day <= LocalDate.now().toString()) { "Укажите дату состояния не позже сегодня" }
-            if (previous != null && day < previous.day!!) { skipped++; continue }
+            if (previous != null && requireNotNull(day) < previous.day!!) { skipped++; continue }
         }
         val prior = if (target != null && day != null && x.total != null)
             result.at(LocalDate.parse(day)).liability(target) else null

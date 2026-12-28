@@ -15,6 +15,11 @@ begin
    perform public.save_book(f,op,0,bad);
    raise exception 'unexpected field';
  exception when raise_exception then if sqlerrm<>'invalid import' then raise; end if; end;
+ bad:=jsonb_set(data,'{bankHistory,test,0,data,evidence}','{"TOTAL":{"line":"raw text"}}');
+ begin
+   perform public.save_book(f,op,0,bad);
+   raise exception 'unexpected nested content';
+ exception when raise_exception then if sqlerrm<>'invalid import' then raise; end if; end;
  perform public.save_book(f,op,0,data);
  if public.save_book(f,op,0,data)<>1 then raise exception 'retry'; end if;
  perform set_config('request.jwt.claim.sub',h::text,true);

@@ -27,6 +27,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import ru.balance.domain.Book
 import ru.balance.domain.Proposal
+import ru.balance.domain.ImportConflict
 import ru.balance.domain.applyBank
 import ru.balance.domain.dashboardData
 import ru.balance.domain.reportData
