@@ -89,6 +89,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         prompt = DevicePrompt(this, gate)
         setContent {
             val picker = rememberFilePicker(files)
+            val bankPicker = rememberBankPicker(vm.imports)
             val screens = rememberSaveableStateHolder()
             val family by vm.cloud.document.collectAsState()
             if (BuildConfig.DEVICE_LOGIN && (checking || family == null)) {
@@ -101,7 +102,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     Surface(Modifier.fillMaxSize()) { LockedScreen(gate, prompt::request) }
                 }
             } else {
-                CompositionLocalProvider(LocalGate provides (gate to prompt::request), LocalPick provides picker) {
+                CompositionLocalProvider(LocalGate provides (gate to prompt::request), LocalPick provides picker, LocalBankPicker provides bankPicker) {
                     screens.SaveableStateProvider(if (BuildConfig.DEVICE_LOGIN) family?.space ?: "locked" else "unlocked") { Contents() }
                 }
             }
@@ -221,7 +222,7 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
     init {
         viewModelScope.launch {
             cloud.signedIn.collect { signed ->
-                if (!signed && (imports.base?.shared==true || imports.undo?.first?.shared==true)) imports.clear(true)
+                if (!signed && (imports.selection!=null || imports.base?.shared==true || imports.undo?.first?.shared==true)) imports.clear(true)
             }
         }
         val space = handle.get<String>("space")

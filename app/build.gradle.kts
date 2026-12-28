@@ -1,4 +1,7 @@
 import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Base64
 import java.net.URI
 
@@ -14,9 +17,9 @@ val endpoint = configuration("SUPABASE_URL").trimEnd('/')
 val publicKey = configuration("SUPABASE_PUBLISHABLE_KEY")
 require(endpoint.isBlank() == publicKey.isBlank()) { "Укажите обе настройки Supabase или оставьте обе пустыми" }
 if (endpoint.isNotEmpty()) {
-    require(URI(endpoint).run {
-        scheme == "https" && host != null && userInfo == null && query == null && fragment == null && path.isEmpty()
-    }) { "Нужен базовый адрес HTTPS" }
+    require(runCatching { URI(endpoint).run {
+        scheme == "https" && host != null && userInfo == null && query == null && fragment == null && path.isEmpty() && port in -1..65535 && port != 0
+    } }.getOrDefault(false)) { "Нужен базовый адрес HTTPS" }
     val parts = publicKey.split('.')
     val anon = parts.size == 3 && runCatching {
         groovy.json.JsonSlurper().parse(Base64.getUrlDecoder().decode(parts[1])).let { (it as Map<*, *>)["role"] == "anon" }
@@ -27,6 +30,46 @@ if (endpoint.isNotEmpty()) {
 
 // Дополнительный каталог содержит только публичный корневой сертификат конкретного VPS.
 val ca = configuration("BALANCE_CA")
+// Only the installed family application can establish the expected signing identity.
+val signingPath = configuration("BALANCE_STORE_FILE")
+val signingAlias = configuration("BALANCE_KEY_ALIAS")
+val storeSecret = providers.environmentVariable("BALANCE_STORE_PASSWORD").orNull
+val keySecret = providers.environmentVariable("BALANCE_KEY_PASSWORD").orNull
+val installedCert = configuration("BALANCE_CERT_SHA256").replace(":", "").lowercase()
+val devRequested = providers.gradleProperty("balanceDev").orNull == "true"
+val caFile = ca.takeIf { it.isNotBlank() }?.let { file(it) }
+val signingFile = signingPath.takeIf { it.isNotBlank() }?.let { file(it) }
+
+val verifyFamilyRelease = tasks.register("verifyFamilyRelease") {
+    group = "verification"
+    doLast {
+        check(endpoint.isNotBlank() && publicKey.isNotBlank() && caFile != null) {
+            "Семейный Release требует SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY и BALANCE_CA"
+        }
+        check(!devRequested) { "DEV несовместим с семейным Release" }
+        check(runCatching {
+            val root = caFile.inputStream().use {
+                CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
+            }
+            root.checkValidity()
+            root.verify(root.publicKey)
+            root.basicConstraints >= 0 && (root.keyUsage?.getOrNull(5) != false)
+        }.getOrDefault(false)) { "Проверьте срок и подлинность корневого сертификата BALANCE_CA" }
+        check(signingFile?.isFile == true && signingAlias.isNotBlank() &&
+            !storeSecret.isNullOrEmpty() && !keySecret.isNullOrEmpty() &&
+            installedCert.matches(Regex("[a-f0-9]{64}"))) {
+            "Требуются прежнее хранилище, псевдоним, пароли и SHA-256 сертификата установленной семейной версии"
+        }
+        check(runCatching {
+            val store = KeyStore.getInstance(signingFile!!, storeSecret.toCharArray())
+            val cert = store.getCertificate(signingAlias)
+            val actual = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+                .joinToString("") { "%02x".format(it) }
+            actual == installedCert && store.getKey(signingAlias, keySecret.toCharArray()) is java.security.PrivateKey
+        }.getOrDefault(false)) { "Ключ недоступен или подпись отличается от установленной семейной версии" }
+    }
+}
+
 val trust = layout.buildDirectory.dir("generated/privateTrust/res")
 val prepareTrust by tasks.registering {
     inputs.property("host", endpoint)
@@ -67,21 +110,25 @@ android {
         applicationId = "ru.balance"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.4.0"
+        versionCode = 17
+        versionName = "1.4.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    signingConfigs {
+        create("family") {
+            storeFile = signingFile
+            storePassword = storeSecret
+            keyAlias = signingAlias
+            keyPassword = keySecret
+        }
     }
     buildTypes {
         getByName("release") {
-            if (providers.gradleProperty("balancePrivate").orNull == "true") {
-                require(endpoint.isNotBlank() && ca.isNotBlank())
-                applicationIdSuffix = ".dev"
-                resValue("string", "app_label", "Баланс DEV")
-                signingConfig = signingConfigs.getByName("debug")
-            }
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("family")
         }
         getByName("debug") {
-            if (providers.gradleProperty("balanceDev").orNull == "true") {
+            if (devRequested) {
                 applicationIdSuffix = ".dev"
                 resValue("string", "app_label", "Баланс DEV")
             }
@@ -93,6 +140,11 @@ android {
     }
     testOptions.unitTests.isIncludeAndroidResources = true
     buildFeatures { compose = true; buildConfig = true }
+}
+// Block packaging even when invoking a variant task directly.
+tasks.matching { it.name in setOf("preReleaseBuild", "packageRelease", "packageReleaseBundle",
+    "signReleaseBundle", "assembleRelease", "bundleRelease") }.configureEach {
+    dependsOn(verifyFamilyRelease)
 }
 dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")

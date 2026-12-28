@@ -21,7 +21,7 @@ import ru.balance.domain.Page
 internal const val MAX_FILES = 12
 internal const val MAX_SOURCE = 12 * 1024 * 1024
 internal val importTypes = arrayOf("application/pdf","image/png","image/jpeg","image/webp","text/plain")
-internal data class Input(val uri: Uri? = null,val text: String? = null)
+internal data class Input(val uri: Uri? = null,val text: String? = null,val kind: BankFile? = null)
 internal class SourceError(val reason: String) : Exception()
 
 internal class BankInput(private val context: Context) {
@@ -36,6 +36,7 @@ internal class BankInput(private val context: Context) {
                     context.packageManager.resolveContentProvider(uri.authority!!,0)?.applicationInfo?.uid == context.applicationInfo.uid)
                     throw SourceError("Нужен файл из системного выбора")
                 mime = context.contentResolver.getType(uri) ?: throw SourceError("Нет типа файла")
+                if (input.kind!=null && mime !in input.kind.types) throw SourceError("Тип файла не соответствует выбранному разделу")
                 if (mime !in importTypes) throw SourceError("Поддерживаются PDF, PNG, JPEG, WebP и текст")
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     val result = ByteArrayOutputStream()

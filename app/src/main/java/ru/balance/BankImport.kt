@@ -3,13 +3,10 @@ package ru.balance
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import kotlinx.coroutines.*
@@ -19,6 +16,7 @@ import java.time.LocalDate
 
 internal data class ReviewItem(val proposal: Proposal,val file: Int,val include: Boolean=true)
 internal class Imports(private val context: Context, private val scope: CoroutineScope) {
+    var selection by mutableStateOf<BankSelection?>(null)
     var incoming by mutableStateOf<List<Input>>(emptyList())
     var items by mutableStateOf<List<ReviewItem>>(emptyList())
     var problems by mutableStateOf<List<String>>(emptyList())
@@ -56,6 +54,7 @@ internal class Imports(private val context: Context, private val scope: Coroutin
         items=emptyList()
         base=null
         message=""
+        selection=null
         incoming=emptyList()
         if (all) undo=null
     }
@@ -200,20 +199,11 @@ internal fun ImportPage(doc: Document,vm: BalanceModel,link: String?) {
         window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { if (doc.space=="demo" && state.base==null) window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
     }
-    var password by remember { mutableStateOf("") }
-    val picker=rememberLauncherForActivityResult(OpenMultipleDocuments()) { files ->
-        if (files.isNotEmpty()) state.load(doc,files.map { Input(it) },password,link)
-        password=""
-    }
     Panel {
         Title("Документы и снимки")
         Caption("До 12 файлов по 12 МиБ. Распознавание на телефоне. Оригиналы не сохраняются.")
         if (state.progress.isEmpty()) {
-            Action("Выбрать PDF, фото или текст") { picker.launch(importTypes) }
-            var encrypted by remember { mutableStateOf(false) }
-            Link("PDF с паролем") { encrypted=!encrypted; password="" }
-            if (encrypted) OutlinedTextField(password,{password=it},label={Text("Пароль до выбора файла")},
-                visualTransformation=PasswordVisualTransformation(),singleLine=true)
+            BankActions(doc,link,state)
         } else {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text(state.progress)
