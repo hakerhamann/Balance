@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
@@ -94,7 +95,7 @@ internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Col
 @Composable internal fun Shares(parts:List<Long>,labels:Boolean=true) {
     val palette=listOf(colors.primary,good,Color(0xFF008C9F),Color(0xFF8561C4))
     val total=parts.sum()
-    Row(Modifier.fillMaxWidth().height(if(labels) 32.dp else 19.dp).background(colors.surfaceVariant,MaterialTheme.shapes.small)) {
+    Row(Modifier.fillMaxWidth().height(if(labels) 32.dp else 19.dp).clip(MaterialTheme.shapes.small).background(colors.surfaceVariant,MaterialTheme.shapes.small)) {
         parts.forEachIndexed { i,n -> if(n>0) {
             val portion=n.toFloat()/total
             Box(Modifier.weight(portion).fillMaxHeight().background(palette[i%palette.size]),contentAlignment=Alignment.Center) {
@@ -117,36 +118,36 @@ internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Col
 }
 @Composable internal fun BalanceChart(rows:List<ProjectionMonth>,opening:Long) {
     val blue=colors.primary
-    val gray=colors.outline.copy(alpha=.68f)
-    val top=maxOf(1L,opening,rows.maxOf { it.base })
+    val gray=colors.onSurfaceVariant.copy(alpha=.86f)
+    val top=maxOf(1L,opening,rows.maxOf { maxOf(it.base,it.left) })
     Caption("Остаток долга · от "+money(opening))
     Row(Modifier.fillMaxWidth()) {
-    Column(Modifier.height(137.dp).padding(end=6.dp),verticalArrangement=Arrangement.SpaceBetween,
-        horizontalAlignment=Alignment.End) {
-        for(i in 4 downTo 0) {
-            val value=top/4*i
-            Caption(when {
-                value>=100000000 -> (value/1000000L).let { "${it/100},${it%100/10} млн" }
-                value>=100000 -> "${value/100000} тыс."
-                else -> (value/100).toString()
-            })
-        }
-    }
-    Canvas(Modifier.weight(1f).height(137.dp)) {
-        repeat(5) { i -> drawLine(gray.copy(alpha=.22f),androidx.compose.ui.geometry.Offset(size.width*i/4,0f),androidx.compose.ui.geometry.Offset(size.width*i/4,size.height)) }
-        repeat(5) { i -> drawLine(gray.copy(alpha=.22f),androidx.compose.ui.geometry.Offset(0f,size.height*i/4),androidx.compose.ui.geometry.Offset(size.width,size.height*i/4)) }
-        fun line(color:Color,values:List<Long>) {
-            fun point(i:Int,v:Long)=androidx.compose.ui.geometry.Offset(size.width*i/values.size,size.height*(1-v.toFloat()/top))
-            var last=point(0,opening)
-            values.forEachIndexed { i,v ->
-                val next=point(i+1,v)
-                drawLine(color,last,next,3.dp.toPx(),cap=StrokeCap.Round)
-                last=next
+        Column(Modifier.height(137.dp).padding(end=6.dp),verticalArrangement=Arrangement.SpaceBetween,
+            horizontalAlignment=Alignment.End) {
+            for(i in 4 downTo 0) {
+                val value=top/4*i
+                Caption(when {
+                    value>=100000000 -> (value/1000000L).let { "${it/100},${it%100/10} млн" }
+                    value>=100000 -> "${value/100000} тыс."
+                    else -> (value/100).toString()
+                })
             }
         }
-        line(gray,rows.map { it.base })
-        line(blue,rows.map { it.left })
-    }
+        Canvas(Modifier.weight(1f).height(137.dp)) {
+            repeat(5) { i -> drawLine(gray.copy(alpha=.22f),androidx.compose.ui.geometry.Offset(size.width*i/4,0f),androidx.compose.ui.geometry.Offset(size.width*i/4,size.height)) }
+            repeat(5) { i -> drawLine(gray.copy(alpha=.22f),androidx.compose.ui.geometry.Offset(0f,size.height*i/4),androidx.compose.ui.geometry.Offset(size.width,size.height*i/4)) }
+            fun line(color:Color,values:List<Long>) {
+                fun point(i:Int,v:Long)=androidx.compose.ui.geometry.Offset(size.width*i/values.size,size.height*(1-v.toFloat()/top))
+                var last=point(0,opening)
+                values.forEachIndexed { i,v ->
+                    val next=point(i+1,v)
+                    drawLine(color,last,next,3.dp.toPx(),cap=StrokeCap.Round)
+                    last=next
+                }
+            }
+            line(gray,rows.map { it.base })
+            line(blue,rows.map { it.left })
+        }
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
         Caption(rows.first().date.ruDay("LLL yyyy")); Caption(rows.last().date.ruDay("LLL yyyy"))

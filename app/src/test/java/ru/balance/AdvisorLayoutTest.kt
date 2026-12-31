@@ -137,7 +137,7 @@ class AdvisorLayoutTest {
         tap("Отметить внесённым")
         shot("11")
         tap("Записать платёж")
-        waitText("✓  Платёж записан")
+        waitText("Платёж записан")
         shot("12")
         assertEquals(1,doc.book.entries.size)
         back()

@@ -133,4 +133,37 @@ class AdvisorRegressionTest {
         assertEquals(88000L,b.months(today,10000,false,Aim.SAVE,today).first().left)
         assertEquals(87000L,b.months(today,13000,false,Aim.SAVE,today).first().left)
     }
+    @Test fun fiveObjectivesAgainstSmallCompleteGrid() {
+        // Без процентов и с единственным платежом на договор срок равен 0 или 1.
+        val a=loan.copy(initial=7,opening=7,rate=0,payment=7,id="a")
+        val b=a.copy(initial=11,opening=11,payment=11,id="b")
+        val both=Book(debts=listOf(a,b))
+        for(budget in 1L..18L) {
+            val feasible=(0L..7L).flatMap { x -> (0L..11L).filter { x+it<=budget }.map { y -> x to y } }
+            for(aim in Aim.entries.take(5)) {
+                val result=both.advise(budget,today,today,aim)
+                val allocated=result.shares.associate { it.debt.id to it.quote.applied }
+                val split=(allocated["a"] ?: 0L) to (allocated["b"] ?: 0L)
+                fun score(v:Pair<Long,Long>)=when(aim) {
+                    Aim.COUNT -> listOf(v.first==7L,v.second==11L).count { it }.toLong()
+                    Aim.FAST -> if(v.first+v.second==18L) 0L else -1L
+                    else -> v.first+v.second
+                }
+                assertTrue(split in feasible)
+                assertEquals(feasible.maxOf(::score),score(split))
+                if(aim==Aim.LOAD) assertEquals(budget,result.shares.sumOf { it.quote.drop })
+            }
+        }
+    }
+
+    @Test fun actualPaymentsInSeparateWindows() {
+        val d=loan.copy(type="Кредитная карта",limit=150000)
+        val windows=listOf(Window(WindowType.PURCHASES,"2028-02-20",1000),
+            Window(WindowType.PURCHASES,"2028-03-01",2000,"2028-02-23"))
+        val x=bank.copy(product=Product.CARD,windows=windows)
+        val b=Book(debts=listOf(d),bankHistory=mapOf(d.id to listOf(Observation(x,"q",1,0,null))),
+            entries=listOf(Entry(Kind.PAYMENT,500,"a","2028-02-22",debtId=d.id),
+                Entry(Kind.PAYMENT,701,"a","2028-02-25",debtId=d.id,interest=1)))
+        assertEquals(listOf(1000L,1300L),b.graceLines(d,today).map { it.required })
+    }
 }

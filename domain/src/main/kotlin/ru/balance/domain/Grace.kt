@@ -66,14 +66,15 @@ fun Book.graceStatus(debt: Debt, today: LocalDate = LocalDate.now()): GraceStatu
         ?: lines.lastOrNull() ?: return null
     val deadline = line.statement.deadline
     val days = ChronoUnit.DAYS.between(today, LocalDate.parse(deadline))
-    val additional = if (days < 0 || line.required == 0L) 0L else {
+    val required=lines.filter { it.statement.deadline==deadline }.map { it.required }.total()
+    val additional = if (days < 0 || required == 0L) 0L else {
         val rows = forecast(debt, today)
         if (rows.isEmpty()) {
             val priority = if (contract(debt).cashFirst) cardBalance(debt).cash else 0L
-            Math.addExact(line.required, priority)
-        } else rows.firstOrNull { it.date == deadline }?.extra ?: 0L
+            Math.addExact(required, priority)
+        } else rows.filter { it.date==deadline }.map { it.extra }.total()
     }
-    return GraceStatus(line.required, days, additional, deadline)
+    return GraceStatus(required, days, additional, deadline)
 }
 
 /** При приоритете снятий для сохранения льготы нужно покрыть и остаток снятий. */

@@ -12,9 +12,9 @@ fun Book.months(start:LocalDate, extra:Long, redirect:Boolean, aim:Aim, today:Lo
                 until:LocalDate?=null,locks:Map<String,Long> = emptyMap(),
                 excluded:Set<String> = emptySet()):List<ProjectionMonth> {
     require(start>=today && extra>=0)
-    val open=debts.filter { liability(it)>0 }.sortedBy { it.id }
     val current=at(today)
     if(current!==this) return current.months(start,extra,redirect,aim,today,until,locks,excluded)
+    val open=debts.filter { liability(it)>0 }.sortedBy { it.id }
     require(locks.all { (id,n) -> n>=0 && id !in excluded && open.any { it.id==id } })
     val openings=open.filterNot { it.card }.mapNotNull { d ->
         if(!rateKnown(d) || snapshot(d.id)?.data?.let { it.principal==null }==true) null
@@ -23,6 +23,7 @@ fun Book.months(start:LocalDate, extra:Long, redirect:Boolean, aim:Aim, today:Lo
     val base=open.associateWith { d -> openings[d]?.let { Math.addExact(remaining(d),it.second) } ?: liability(d) }.toMutableMap()
     val points=open.associateWith { d -> activePoints(d).associateBy { it.date } }
     val changed=mutableSetOf<Debt>()
+    val blocked=mutableSetOf<Debt>()
     val prepaid=mutableMapOf<Debt,Long>()
     val left=base.toMutableMap()
     val due=open.associateWith { dues(it) }
@@ -64,12 +65,17 @@ fun Book.months(start:LocalDate, extra:Long, redirect:Boolean, aim:Aim, today:Lo
             val dates=if(baseline) priorBase else previous
             val body=bodies.getValue(d)
             val balance=balances.getValue(d)
-            if(balance==0L) return 0L
+            if(balance==0L || d in blocked) return 0L
             val charge=if(d !in openings) 0L else contract(d).charge(d,body,0,0,
                 dates.getValue(d),date,true,accrual(d))
             val point=points.getValue(d)[date.toString()].takeIf { baseline || d !in changed }
             val dueNow=if(point!=null && !d.card)
-                Math.addExact(body,point.costAt(body,balance-body+charge)) else Math.addExact(balance,charge)
+                try { Math.addExact(body,point.costAt(body,Math.addExact(balance-body,charge))) }
+                catch (_:IllegalArgumentException) {
+                    // Противоречивый остаток не позволяет погасить договор в прогнозе.
+                    blocked+=d
+                    return 0L
+                } else Math.addExact(balance,charge)
             if(!baseline) {
                 asOf=maxOf(asOf,date)
                 interest=Math.addExact(interest,(dueNow-balance).coerceAtLeast(0))
@@ -89,7 +95,7 @@ fun Book.months(start:LocalDate, extra:Long, redirect:Boolean, aim:Aim, today:Lo
                 val periods=due.getValue(d)
                 val n=index.getValue(d)
                 val date=periods.date(n)
-                if(date>through || date<today || d.card && n>0) continue
+                if(date>through || date<today || d.card && n>0 || !d.card && d !in openings) continue
                 index[d]=n+1
                 val payment=if(d.card) quote(d,0,today.toString(),today).minimum else periods.unpaid(n)
                 if(payment==null || payment<=0L) continue
@@ -113,7 +119,7 @@ fun Book.months(start:LocalDate, extra:Long, redirect:Boolean, aim:Aim, today:Lo
         for(d in ranked.sortedBy { it.id !in locks }) {
             val value=left.getValue(d)
             val rules=rulesById.getValue(d)
-            if(value==0L || budget==0L || d.id in excluded || due.getValue(d).date(0)<today ||
+            if(value==0L || budget==0L || d in blocked || d.id in excluded || due.getValue(d).date(0)<today ||
                 !d.card && (d !in openings || d.payment<=0)) continue
             val close=Math.addExact(value,if(d !in openings) 0L else contract(d).charge(
                 d,principal.getValue(d),0,0,previous.getValue(d),day,true,accrual(d)))
@@ -202,7 +208,10 @@ fun Book.recordContribution(d:Debt, account:String, amount:Long, interest:Long, 
     val token=if(planId==null) key else "advisor|$planId|$key"
     val entry=Entry(Kind.PAYMENT,amount,account,day.toString(),"Платёж",member,
         debtId=d.id,interest=interest,id=(if(d.card) "" else "early|")+token)
-    if(entries.any { it.id==entry.id }) return post(entry)
+    entries.find { it.id==entry.id }?.let {
+        require(!it.cancelled) { "Операция отменена. Сформируйте новый взнос." }
+        return post(entry)
+    }
     if(planId!=null) {
         val plan=savedPlans.single { it.id==planId }
         require(amount<=(plan.remaining(this)[d.id] ?: 0L)) { "План изменён. Проверьте остаток." }

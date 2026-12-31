@@ -30,7 +30,7 @@ install_pair() {
 }
 check_book() {
     device shell am instrument -w -e class ru.balance.InstalledUpgradeTest -e upgrade "$1" \
-      ru.balance.dev.test/androidx.test.runner.AndroidJUnitRunner | tee /dev/stderr | grep 'OK (1 test)'
+      ru.balance.dev.test/androidx.test.runner.AndroidJUnitRunner | tee -a /dev/stderr | grep 'OK (1 test)'
 }
 identity() { device shell dumpsys package ru.balance.dev | grep -E '^ +((userId|firstInstallTime)=)' ; }
 install_pair "$old"

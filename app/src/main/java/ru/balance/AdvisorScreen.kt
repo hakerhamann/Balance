@@ -97,7 +97,15 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
             }
         }
         if(error.isNotBlank()) Text(error,color=colors.error)
-        if(open.isEmpty() && page !in listOf(11,12)) { Panel { Title("Нет долгов для расчёта") };return@Column }
+        if(open.isEmpty() && page !in listOf(11,12)) {
+            Panel { Title("Нет долгов для расчёта") }
+            book.savedPlans.forEach { row ->
+                Link("План · "+LocalDate.parse(row.date).ruDay()) {
+                    execute(row.amounts,LocalDate.parse(row.date),row.id)
+                }
+            }
+            return@Column
+        }
         if(page==1 || page==7 || page in 4..5 && path.size>1 && path[path.lastIndex-1] in listOf(1,7)) {
             Row(Modifier.fillMaxWidth().then(if(large) Modifier.horizontalScroll(rememberScrollState()) else Modifier),horizontalArrangement=if(large) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween) {
                 listOf("Советник","План","Калькулятор").forEachIndexed { i,text ->
@@ -198,10 +206,11 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
                                 BankMark(item)
                                 Column(Modifier.weight(1f)) {
                                     Title(item.caption)
+                                    if(large || money(q.applied).length>12) Title(money(q.applied))
                                     Caption(item.subtitle)
                                     Caption(if(item.card) "Снизить долг" else if(q.lower) "Снизить платёж" else "Сократить срок")
                                 }
-                                Title(money(q.applied))
+                                if(!large && money(q.applied).length<=12) Title(money(q.applied))
                                 Icon(Icons.Outlined.KeyboardArrowRight,"Подробнее")
                             }
                         }
@@ -306,8 +315,13 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
                 val last=payments.find { it.id==success }
                 Panel {
                     if(last!=null) {
-                        Text("✓  Платёж записан",color=good,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-                        Big(money(last.amount))
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Outlined.CheckCircle,null,Modifier.size(36.dp),tint=good)
+                            Column {
+                                Text("Платёж записан",color=good,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                                Big(money(last.amount))
+                            }
+                        }
                     } else Title("Прогресс погашения")
                     LinearProgressIndicator(progress={paid.values.sum().toFloat()/plan.values.sum().coerceAtLeast(1)},
                         modifier=Modifier.fillMaxWidth().height(17.dp),trackColor=colors.secondaryContainer)

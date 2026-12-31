@@ -123,7 +123,7 @@ import java.util.UUID
             }
         }
     }
-    PrimaryAction("Выбрать вариант") { choose(q) }
+    if(d.card) Link("Выбрать вариант") { choose(q) } else PrimaryAction("Выбрать вариант") { choose(q) }
     Panel {
         Title("Прогноз погашения")
         metric("В счёт тела",money(q.body))
