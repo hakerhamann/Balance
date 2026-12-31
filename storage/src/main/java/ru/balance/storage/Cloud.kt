@@ -311,9 +311,12 @@ class Cloud(private val context: Context, private val local: Local, private val 
         return doc
     }
 
-    suspend fun save(previous: Document, next: Book) = withContext(Dispatchers.IO) {
+    suspend fun save(previous: Document, next: Book, bothUpdated: Boolean = false) = withContext(Dispatchers.IO) {
         lock.withLock {
             check(previous == updates.value && previous.space == account.space && !conflict.value)
+            if (previous.book.requiresUpgradeConfirmation(next)) {
+                checkUpgradeReady(bothUpdated, db.pages().pending(previous.space))
+            }
             val doc = commit(previous, next)
             updates.value = doc
             queued.value = db.pages().pending(doc.space)
@@ -564,4 +567,14 @@ internal fun checkFamilySize(bytes: Int) {
     if (bytes > 768 * 1024) throw FamilyLimit(
         "Семейная книга превышает 768 КиБ. Новое изменение не сохранено. Предыдущие записи сохранены."
     )
+}
+
+// Пустые списки не попадают в JSON. Первый переход меняет формат для обоих телефонов.
+fun Book.requiresUpgradeConfirmation(next: Book): Boolean =
+    answers.isEmpty() && savedPlans.isEmpty() &&
+        (next.answers.isNotEmpty() || next.savedPlans.isNotEmpty())
+
+internal fun checkUpgradeReady(bothUpdated: Boolean, pending: Int) {
+    if (!bothUpdated) throw FamilyLimit("Сначала обновите оба телефона до версии 2.0.")
+    if (pending != 0) throw FamilyLimit("Сначала дождитесь отправки всех изменений.")
 }

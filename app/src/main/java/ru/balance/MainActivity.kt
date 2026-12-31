@@ -198,9 +198,9 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
     private val mutable = MutableStateFlow(ScreenState())
     val state = mutable.asStateFlow()
     internal val imports = Imports(app,viewModelScope)
-    private suspend fun saveChecked(doc: Document, book: Book): Document {
+    private suspend fun saveChecked(doc: Document, book: Book, bothUpdated: Boolean = false): Document {
         if (doc.shared) {
-            cloud.save(doc,book)
+            cloud.save(doc, book, bothUpdated)
             return doc.copy(revision=doc.revision+1,book=book)
         }
         check(!cloud.privateMode && state.value.doc==doc)
@@ -208,8 +208,8 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
         mutable.update { it.copy(doc=next) }
         return next
     }
-    internal fun saveContribution(doc: Document, book: Book, done: () -> Unit) = network {
-        saveChecked(doc, book)
+    internal fun saveContribution(doc: Document, book: Book, bothUpdated: Boolean, done: () -> Unit) = network {
+        saveChecked(doc, book, bothUpdated)
         done()
     }
     internal fun confirmImport(doc: Document, plan: ru.balance.domain.Applied) = network {
@@ -382,8 +382,22 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                     if (page=="calculator") {
                         val status = if (doc.shared) vm.cloud.message.collectAsStateWithLifecycle().value
                             else if (doc.space=="demo") "Демо · без синхронизации" else "Только на устройстве"
+                        var pendingSave by remember(doc) { mutableStateOf<(() -> Unit)?>(null) }
+                        pendingSave?.let { submit ->
+                            AlertDialog(
+                                onDismissRequest = { pendingSave = null },
+                                title = { Title("Оба телефона обновлены?") },
+                                text = { Text("После сохранения версия 1.5.1 не откроет общую книгу. Убедитесь, что на обоих телефонах установлена версия 2.0 или новее и обе очереди пусты.") },
+                                confirmButton = { Link("Да, сохранить") { pendingSave = null; submit() } },
+                                dismissButton = { Link("Отмена") { pendingSave = null } }
+                            )
+                        }
                         AdvisorScreen(doc, route.substringAfter(':', ""), status, if(doc.shared) vm.cloud.slot else 1,
-                            back, { go("plan") }) { updated, done -> vm.saveContribution(doc,updated,done) }
+                            back, { go("plan") }) { updated, done ->
+                                if (doc.shared && doc.book.requiresUpgradeConfirmation(updated)) {
+                                    pendingSave = { vm.saveContribution(doc, updated, true, done) }
+                                } else vm.saveContribution(doc, updated, false, done)
+                            }
                         return@composable
                     }
                     var dirty by rememberSaveable { mutableStateOf(false) }
