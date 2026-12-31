@@ -140,6 +140,10 @@ import java.util.UUID
             state?.windows?.forEach { window ->
                 metric("Льгота до "+LocalDate.parse(window.end).ruDay(),window.amount?.let(::money) ?: "Уточнить")
             }
+            val rules=book.repaymentRules(d)
+            rules["extensionFee"]?.toLong()?.let { metric("Продление по выбору",money(it)) }
+            if(rules["retroactive"]=="true" && q.grace!=0L)
+                Banner("При срыве льготы банк может начислить проценты с даты покупок. Сумму уточните в выписке.",true)
             if(book.contract(d).cashFirst) Caption("Сначала наличные, затем покупки")
             Caption("Без новых покупок и будущих комиссий. Погашение долга не закрывает карту.")
         } else Link("Уточнить условия",clarify)
@@ -205,8 +209,19 @@ import java.util.UUID
         error=preview==null
     }
     if(error) Text("Проверьте значение и дату выписки",color=colors.error)
-    TextButton(back,Modifier.fillMaxWidth()) { Text("Уточнить позже") }
-    Link("Не знаю",back)
+    fun respond(reply:Reply) {
+        if(base==doc) save(book.answer(d,today,doc.revision,reply,deadline=end),back)
+    }
+    if(doc.space.startsWith("cloud:")) Caption("Для истории ответов обновите оба телефона до 2.0.")
+    TextButton({ respond(Reply.LATER) },Modifier.fillMaxWidth()) { Text("Уточнить позже") }
+    Link("Не знаю") { respond(Reply.UNKNOWN) }
+    val period=java.time.YearMonth.from(end).toString()
+    book.answers.filter { it.debtId==d.id }.asReversed().forEach { row ->
+        val fresh=row.period==period && row.batch==book.observations(d.id).lastOrNull()?.batch
+        val fact=row.value?.let { if(row.field=="METHOD") options.getOrNull(it.toInt()) else money(it) }
+        Caption(row.date+" · вручную · "+row.reply.title+(fact?.let { " · "+it } ?: "")+
+            if(fresh) " · за "+period else " · архив")
+    }
     preview?.let { updated ->
         AlertDialog(onDismissRequest={preview=null},title={Title("Проверить изменение")},
             text={Text(d.caption+" · "+if(imported && !d.card) options[value!!.toInt()] else money(value!!))},
@@ -216,7 +231,7 @@ import java.util.UUID
 }
 
 @Composable internal fun ConfirmContribution(doc:Document,d:Debt,max:Long,day:LocalDate,today:LocalDate,
-    slot:Int,save:(Book,()->Unit)->Unit,back:()->Unit,done:(String)->Unit) {
+    slot:Int,planId:String?,save:(Book,()->Unit)->Unit,back:()->Unit,done:(String)->Unit) {
     val book=doc.book
     val accounts=book.accounts.filterNot { it.archived }
     val base=remember { doc }
@@ -243,7 +258,7 @@ import java.util.UUID
     else if(n!=null && n in 1..max && charges!=null && charges in 0..n && account!=null) {
         PrimaryAction("Записать платёж") {
             try {
-                val updated=book.recordContribution(d,account!!,n,charges,date,today,book.members.getOrNull(slot-1).orEmpty(),key)
+                val updated=book.recordContribution(d,account!!,n,charges,date,today,book.members.getOrNull(slot-1).orEmpty(),key,planId)
                 save(updated) { done(updated.entries.single { it.id.endsWith(key) }.id) }
             } catch(e:IllegalArgumentException) { error=e.message ?: "Проверьте платёж" }
         }

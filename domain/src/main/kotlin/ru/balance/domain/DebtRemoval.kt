@@ -22,6 +22,8 @@ fun Book.removeDebt(debt: Debt): Book {
     val marker=DebtRemoval(UUID.randomUUID().toString(),debt.card,origin?.bank,origin?.product,origin?.source)
     fun detach(entry: Entry) = if (entry.debtId==id) entry.copy(debtId=marker.id) else entry
     return copy(
+        answers=answers.filterNot { it.debtId==id },
+        savedPlans=savedPlans.map { it.copy(amounts=it.amounts-id) }.filter { it.amounts.isNotEmpty() },
         debts=debts-debt, removals=removals+marker,
         entries=entries.map(::detach), revisions=revisions.map(::detach),
         debtStarts=debtStarts-id, contracts=contracts-id, billingRules=billingRules-id,

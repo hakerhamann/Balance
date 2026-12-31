@@ -122,6 +122,10 @@ class BalanceImport private constructor(private val root: JsonObject, private va
             valid(item.linked!=null || item.candidates.isEmpty() || choice!=null,"$key · выберите договор")
             val target = item.linked ?: item.candidates.find { it.id==choice }
             valid(choice==null || choice=="new" || choice==target?.id,"$key · привязка")
+            if(target==null) valid(book.imports.none { row ->
+                val prior=row.product
+                listOf("owner","type","bank","name","asOf","values").all { prior[it]==p[it] }
+            },"$key · совпадение с существующим договором. Проверьте внешний идентификатор")
             val id = target?.id ?: UUID.nameUUIDFromBytes("balance:$key".toByteArray()).toString()
             valid(used.add(id) && (target!=null || book.debts.none { it.id==id }),"$key · повтор договора")
             val old = book.snapshot(id)?.data
@@ -129,7 +133,7 @@ class BalanceImport private constructor(private val root: JsonObject, private va
             val history = book.imports.filter { it.debtId==id }
             if (history.any { it.fingerprint==hash }) continue
             if (root.str("mode")=="PATCH" || "baseBatch" in p) {
-                valid(target!=null && item.linked==target && history.isNotEmpty() &&
+                valid(target!=null && target.owner==owner && item.linked==target && history.isNotEmpty() &&
                     history.last().batch==p.str("baseBatch") && day==old?.day &&
                     book.observations(id).lastOrNull()?.batch==p.str("baseBatch") &&
                     operations.isEmpty() && p.keys.all { it in setOf("id","name","owner","bank","type","sourceId",

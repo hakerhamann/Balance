@@ -142,7 +142,13 @@ data class Book(
     val imports: List<ImportRecord> = emptyList(),
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
-    val removals: List<DebtRemoval> = emptyList()
+    val removals: List<DebtRemoval> = emptyList(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val answers: List<ClarificationRecord> = emptyList(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val savedPlans: List<SavedPlan> = emptyList()
 ) {
     init {
         require(removals.distinctBy { it.id }.size==removals.size && removals.none { row -> debts.any { it.id==row.id } })
@@ -261,6 +267,7 @@ data class Book(
         require(imports.all { record ->
             observations(record.debtId).any { it.batch==record.batch }
         }) { "Нарушена связь истории импорта" }
+        validateAdvisor()
         validateBank()
         validateUpdates()
         validatePlans()

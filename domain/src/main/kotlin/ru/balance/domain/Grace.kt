@@ -16,13 +16,21 @@ fun Book.graceLines(card: Debt, today: LocalDate): List<GraceLine> {
     val snapshot = snapshot(card.id,today.toString())?.data
     val imported = observations(card.id).lastOrNull { it.data.windows.isNotEmpty() && it.data.day.orEmpty() <= today.toString() }?.data
     if (imported != null) {
-        var credit = active.filter { it.debtId==card.id && it.kind==Kind.PAYMENT &&
-            afterCutoff(it,imported.day ?: snapshot?.day) && it.date <= today.toString() }.map { it.amount-it.interest }.total()
-        return imported.windows.filter { it.amount!=null }.sortedBy { it.end }.map { w ->
-            val used = minOf(credit,w.amount!!)
-            credit -= used
-            GraceLine(Statement(card.id,w.start ?: imported.day.orEmpty(),w.end,w.amount),w.amount-used)
+        val terms=imported.windows.filter { it.amount!=null }.sortedBy { it.end }.map {
+            Statement(card.id,it.start ?: imported.day.orEmpty(),it.end,it.amount!!)
         }
+        val left=terms.map { it.amount }.toMutableList()
+        splitBalance(card,today.toString()) { payment,principal ->
+            var credit=principal
+            for((i,term) in terms.withIndex()) {
+                if(payment.date !in term.since..term.deadline) continue
+                val used=minOf(credit,left[i])
+                left[i]-=used
+                credit-=used
+                if(credit==0L) break
+            }
+        }
+        return terms.mapIndexed { i,term -> GraceLine(term,left[i]) }
     }
     val base = if (card.graceAmount > 0 && card.grace.isNotEmpty())
         listOf(Statement(card.id, card.graceSince, card.grace, card.graceAmount)) else emptyList()

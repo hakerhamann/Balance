@@ -17,6 +17,7 @@ import ru.balance.domain.*
 import org.junit.Assert.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.lifecycle.SavedStateHandle
 import java.io.File
 import org.junit.Rule
@@ -45,6 +46,21 @@ class AdvisorLayoutTest {
     }
 
     private var folder="light"
+
+    @Test fun draftAndSystemBack() {
+        val restore=StateRestorationTester(ui)
+        val debt=Debt("Договор",100000,100000,1000,10000,LocalDate.now().plusMonths(1).toString())
+        val doc=Document("demo",1,Book(debts=listOf(debt)))
+        restore.setContent { BalanceTheme("Светлая") { AdvisorScreen(doc,"","Демо",1,{},{}) { _,_-> } } }
+        ui.onNode(hasSetTextAction()).performScrollTo().performClick().performTextReplacement("123")
+        ui.onNode(hasSetTextAction()).performImeAction()
+        restore.emulateSavedInstanceStateRestore()
+        ui.onNode(hasSetTextAction()).assertTextContains("123")
+        ui.onNodeWithText("План").performScrollTo().performClick()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText("Рассчитать").assertExists()
+        ui.onNode(hasSetTextAction()).assertTextContains("123")
+    }
 
     @Test fun allScreens()=journey()
     @Test @Config(sdk=[34],qualifiers="ru-rRU-w360dp-h800dp-mdpi")
@@ -115,6 +131,9 @@ class AdvisorLayoutTest {
         shot("08")
         tap("Выбрать стратегию")
         tap("К выполнению")
+        tap("Сохранить план на "+today.ruDay())
+        assertEquals(1,doc.book.savedPlans.size)
+        assertTrue(doc.book.entries.isEmpty())
         tap("Отметить внесённым")
         shot("11")
         tap("Записать платёж")
