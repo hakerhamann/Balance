@@ -208,6 +208,10 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
         mutable.update { it.copy(doc=next) }
         return next
     }
+    internal fun saveContribution(doc: Document, book: Book, done: () -> Unit) = network {
+        saveChecked(doc, book)
+        done()
+    }
     internal fun confirmImport(doc: Document, plan: ru.balance.domain.Applied) = network {
         check(imports.base==doc && imports.preview?.result===plan)
         if (plan.book!=doc.book) {
@@ -350,29 +354,7 @@ private val titles = tabs.associate { it.path to it.label } + mapOf(
 internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val holder = rememberSaveableStateHolder()
-    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-    val largeLabels = scale > 1.15f
-    val labelSize = minOf(12f, androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / (28f * scale))
-    Scaffold(bottomBar = {
-        NavigationBar(modifier = Modifier.navigationBarsPadding().height(if (largeLabels) 94.dp else 68.dp), windowInsets = WindowInsets(0), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-            tabs.forEachIndexed { index, tab ->
-                NavigationBarItem(selected == index, { selected = index },
-                    icon = {
-                        val image = if (selected != index) tab.image else when (tab.path) {
-                            "home" -> Icons.Filled.Home
-                            "debts" -> Icons.Filled.CreditCard
-                            "expenses" -> Icons.Filled.ShoppingBag
-                            "analytics" -> Icons.Filled.BarChart
-                            else -> tab.image
-                        }
-                        Icon(image, null)
-                    },
-                    label = { Text(tab.label, Modifier.wrapContentWidth(unbounded = true), fontSize = labelSize.sp, maxLines = 1) },
-                    colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.surface, selectedTextColor = MaterialTheme.colorScheme.primary))
-            }
-        }
-    }) { insets ->
+    Scaffold(bottomBar = { BalanceBar(selected) { selected=it } }) { insets ->
         holder.SaveableStateProvider(selected) {
             val nav = rememberNavController()
             val root = tabs[selected].path
@@ -397,6 +379,13 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                 composable("page/{route}") { stack ->
                     val route = stack.arguments!!.getString("route")!!
                     val page = route.substringBefore(':')
+                    if (page=="calculator") {
+                        val status = if (doc.shared) vm.cloud.message.collectAsStateWithLifecycle().value
+                            else if (doc.space=="demo") "Демо · без синхронизации" else "Только на устройстве"
+                        AdvisorScreen(doc, route.substringAfter(':', ""), status, if(doc.shared) vm.cloud.slot else 1,
+                            back, { go("plan") }) { updated, done -> vm.saveContribution(doc,updated,done) }
+                        return@composable
+                    }
                     var dirty by rememberSaveable { mutableStateOf(false) }
                     var confirm by remember { mutableStateOf(false) }
                     val form = page in setOf("rules","method","newRate","editDebt","addDebt","entry","account","pay","early","goal","contribution","categories","addPlan","cycle")
@@ -448,6 +437,31 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun BalanceBar(selected:Int,select:(Int)->Unit) {
+    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    val largeLabels = scale > 1.15f
+    val labelSize = minOf(12f, androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / (28f * scale))
+    NavigationBar(modifier = Modifier.navigationBarsPadding().height(if (largeLabels) 94.dp else 68.dp), windowInsets = WindowInsets(0), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+        tabs.forEachIndexed { index, tab ->
+            NavigationBarItem(selected == index, { select(index) },
+                icon = {
+                    val image = if (selected != index) tab.image else when (tab.path) {
+                        "home" -> Icons.Filled.Home
+                        "debts" -> Icons.Filled.CreditCard
+                        "expenses" -> Icons.Filled.ShoppingBag
+                        "analytics" -> Icons.Filled.BarChart
+                        else -> tab.image
+                    }
+                    Icon(image, null)
+                },
+                label = { Text(tab.label, Modifier.wrapContentWidth(unbounded = true), fontSize = labelSize.sp, maxLines = 1) },
+                colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.surface, selectedTextColor = MaterialTheme.colorScheme.primary))
         }
     }
 }

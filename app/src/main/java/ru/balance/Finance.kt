@@ -56,7 +56,7 @@ private fun String.pretty() = date()?.format(DateTimeFormatter.ofPattern("d MMM 
 internal fun percent(a: Long, b: Long): String =
     if (b <= 0) "—" else a.toBigDecimal().movePointRight(2).divide(b.toBigDecimal(), 1, RoundingMode.HALF_UP).toPlainString().replace('.', ',') + " %"
 
-private val groupedMoney = VisualTransformation { source ->
+internal val groupedMoney = VisualTransformation { source ->
     val raw = source.text
     val whole = raw.takeWhile { it.isDigit() }
     val suffix = raw.drop(whole.length)
@@ -410,12 +410,11 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
             debtForm(debt,finish)
         }
         "debt" -> if(debt!=null) detail(debt,go,save,finish)
-        "plan", "calculator" -> {
+        "plan" -> {
             if (openDebts.isEmpty()) {
                 Text("Нет долгов для расчёта")
                 Link("Добавить долг") { go("addDebt") }
-            } else if (page == "plan") repaymentPlan(go, save, model)
-            else calculator(id)
+            } else repaymentPlan(go, save, model)
         }
         "calendar", "forecast", "planned", "addPlan" -> Planning(route, save, go, back, BuildConfig.DEVICE_LOGIN || space in listOf("personal", "demo"))
         "alerts" -> {
@@ -1150,43 +1149,6 @@ private fun savings(amount: Long) {
     else Highlight("Дополнительные проценты", money(-amount), negative)
 }
 
-@Composable
-private fun Book.calculator(id: String) {
-    val options = openDebts
-    val d = options[chips(options.map { it.name }, options.indexOfFirst { it.id == id }.coerceAtLeast(0))]
-    key(d.id) {
-        Panel {
-            metric("Остаток", remaining(d).rub())
-            val amount = field("Разовый взнос, ₽", numeric = true)
-            val date = field("Дата внесения", maxOf(nextPayment(d)?.date?.toString() ?: d.due, LocalDate.now().toString()))
-            val reduce = chips(listOf("Сократить срок", "Снизить платёж")) == 1
-            Caption("Предварительный расчёт по ставкам договора без льгот, будущих комиссий и страховок.")
-            val scenarios = remember(this@calculator, d, amount, date) {
-                amount.amount()?.let { earlyOptions(d, it, date) }
-            }
-            val comparison = if (reduce) scenarios?.lower else scenarios?.shorter
-            if (amount.isBlank()) Caption("Укажите сумму досрочного платежа для сравнения.")
-            else if (comparison == null) Text(
-                "Дата в формате ГГГГ-ММ-ДД должна быть не раньше сегодняшнего дня и начала расчётного периода, до последнего платежа. Проверьте сумму с учётом начисленных процентов.",
-                color = negative
-            ) else {
-                HorizontalDivider()
-                Title("Прогноз погашения")
-                MetricPair("Было", comparison.before.last().date.pretty(), "Стало", comparison.after.last().date.pretty())
-                metric("Учтено из взноса", comparison.applied.rub())
-                metric("Следующий платёж", comparison.nextPayment.rub())
-                metric("Сокращение срока", comparison.monthsSaved.toString()+" мес.")
-                savings(comparison.savings)
-                scenarios?.SideBySide()
-                if (toggle("Сравнить графики")) {
-                    val original = chips(listOf("Исходный", "С доплатой")) == 0
-                    key(original) { installmentList(if (original) comparison.before else comparison.after) }
-                }
-            }
-        }
-    }
-}
-
 /** Собственные средства на начало месяца и конец каждого прошедшего дня. */
 @Composable
 internal fun balanceLine(values: List<Long>) {
@@ -1216,6 +1178,7 @@ internal fun balanceLine(values: List<Long>) {
 
 @Composable
 private fun Book.debtList(go: (String) -> Unit) {
+    if (debts.any { liability(it)>0 }) Action("Досрочное погашение") { go("calculator") }
     val filter = chips(listOf("Все", "Кредиты", "Карты", "Займы"))
     var sorting by rememberSaveable { mutableIntStateOf(0) }
     var expanded by remember { mutableStateOf(false) }

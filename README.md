@@ -1,4 +1,10 @@
-# Баланс 1.5.1 (22)
+# Баланс 2.0.0 (23) · кандидат
+
+[Протокол и ограничения](RELEASE-2.0.md) · [Формулы](FINANCIAL_ENGINE.md) · [Импорт v2](schemas/balance-import-v2.schema.json)
+
+Откройте «Долги» → «Досрочное погашение». Укажите свободную сумму сверх обязательных платежей. Советник читает текущую книгу обоих участников. Файлы первоначального импорта не нужны. Расчёт не создаёт проводок. После перевода в банке проверьте сумму, начисления и счёт на экране подтверждения.
+
+До завершения испытания установки поверх 1.5.1 на изолированном Android и сверки на двух клиентах семейную сборку не распространяйте. APK с суффиксом .dev предназначен только для тестов.
 
 [Импорт из JSON](IMPORT.md) · [Установка из GitHub Releases](https://github.com/hakerhamann/Balance/releases/latest) · ru.balance
 
@@ -27,7 +33,7 @@
 python3 -B deploy/test_devices.py
 ```
 
-Команда `./gradlew :app:assembleRelease` выполняет обязательную проверку verifyFamilyRelease. Проверка 1.5.1 выполняется командой `python3 -B deploy/verify_family_apk.py installed21.apk --candidate app/build/outputs/apk/release/app-release.apk` с параметрами действующего VPS и исходным APK 1.5.0. Старые команды установки debug ниже относятся к предыдущим этапам. Не запускайте их на семейном телефоне.
+Команда `./gradlew :app:assembleRelease` выполняет обязательную проверку verifyFamilyRelease. Проверка 2.0.0 выполняется командой `python3 -B deploy/verify_family_apk.py installed22.apk --candidate app/build/outputs/apk/release/app-release.apk` с параметрами действующего VPS и исходным APK 1.5.1. Старые команды установки debug ниже относятся к предыдущим этапам. Не запускайте их на семейном телефоне.
 
 Первая сборка загружает зависимости из Google Maven, Maven Central, Gradle Plugin Portal. Для запуска нужен Android 8.0 (API 26) или новее. Тесты интерфейса выполняйте на чистой установке на тестовом устройстве через `./gradlew :app:connectedDebugAndroidTest`. Серверные проверки описаны в [DATABASE.md](DATABASE.md).
 

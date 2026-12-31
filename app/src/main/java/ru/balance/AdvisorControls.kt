@@ -1,0 +1,133 @@
+package ru.balance
+
+import android.app.DatePickerDialog
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.*
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import ru.balance.domain.*
+
+internal fun LocalDate.ruDay(pattern:String="d MMMM")=format(DateTimeFormatter.ofPattern(pattern,Locale.forLanguageTag("ru")))
+internal val Debt.caption get()=bank.ifBlank { name }
+internal val Debt.subtitle get()=listOf(owner,if(card) "Карта" else type,name.takeIf { it!=caption }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
+internal val colors @Composable get()=MaterialTheme.colorScheme
+internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Color(0xFF71DB99) else Positive
+
+@Composable internal fun PrimaryAction(text:String,click:()->Unit) {
+    MaterialTheme(typography=MaterialTheme.typography.copy(labelLarge=MaterialTheme.typography.labelLarge.copy(
+        fontSize=18.sp,lineHeight=22.sp,fontWeight=FontWeight.Bold))) { Action(text,click) }
+}
+@Composable internal fun Big(text:String,color:Color=colors.onSurface,size:Int=30) {
+    Text(text,fontSize=size.sp,lineHeight=(size+6).sp,fontWeight=FontWeight.Bold,color=color)
+}
+@Composable internal fun MoneyInput(label:String,value:String,small:Boolean=false,change:(String)->Unit) {
+    OutlinedTextField(value,{ change(it.take(16)) },Modifier.fillMaxWidth(),singleLine=true,
+        label=if(label.isBlank()) null else ({ Text(label) }),suffix={Text("₽")},
+        visualTransformation=groupedMoney,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),
+        textStyle=LocalTextStyle.current.copy(fontWeight=FontWeight.Bold,fontSize=if(small) 18.sp else 25.sp),
+        colors=OutlinedTextFieldDefaults.colors(unfocusedContainerColor=colors.surface,focusedContainerColor=colors.surface),
+        shape=RoundedCornerShape(10.dp))
+}
+@Composable internal fun DateSelect(day:LocalDate,today:LocalDate,month:Boolean=false,change:(LocalDate)->Unit) {
+    val context=LocalContext.current
+    Row(Modifier.fillMaxWidth().clickable {
+        DatePickerDialog(context,{ _,y,m,d -> change(LocalDate.of(y,m+1,d)) },day.year,day.monthValue-1,day.dayOfMonth).show()
+    }.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Icon(Icons.Outlined.CalendarToday,"Изменить дату",tint=colors.primary)
+        Text(if(month) "Старт · "+day.ruDay("LLLL yyyy") else (if(day==today) "Сегодня, " else "")+day.ruDay(if(day.year==today.year) "d MMMM" else "d MMMM yyyy"),Modifier.weight(1f))
+        Icon(Icons.Outlined.KeyboardArrowDown,null)
+    }
+}
+@Composable internal fun Picker(label:String,values:List<String>,select:(Int)->Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.fillMaxWidth().heightIn(min=44.dp).clickable { menu=true },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Outlined.CreditCard,null,tint=colors.primary)
+            Text(label,Modifier.weight(1f),fontWeight=FontWeight.Medium)
+            Icon(Icons.Outlined.KeyboardArrowDown,"Выбрать")
+        }
+        DropdownMenu(menu,{menu=false}) {
+            values.forEachIndexed { i,v -> DropdownMenuItem({Text(v)},{menu=false;select(i)}) }
+        }
+    }
+}
+@Composable internal fun Banner(label:String,warning:Boolean=false,click:(()->Unit)?=null) {
+    val shade=if(warning) Color(0xFFE99A19) else colors.primary
+    Row(Modifier.fillMaxWidth().background(if(warning) shade.copy(alpha=.16f) else colors.secondaryContainer,MaterialTheme.shapes.medium)
+        .then(if(click==null) Modifier else Modifier.clickable(onClick=click)).padding(14.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        Icon(if(warning) Icons.Outlined.Schedule else Icons.Outlined.Info,null,tint=shade)
+        Text(label,Modifier.weight(1f))
+        if(click!=null) Icon(Icons.Outlined.KeyboardArrowRight,null)
+    }
+}
+@Composable internal fun BankMark(d:Debt) {
+    Icon(if(d.card) Icons.Outlined.CreditCard else Icons.Outlined.AccountBalance,null,
+        Modifier.background(colors.secondaryContainer,RoundedCornerShape(9.dp)).padding(8.dp).size(23.dp),tint=colors.primary)
+}
+@Composable internal fun Shares(parts:List<Long>,labels:Boolean=true) {
+    val palette=listOf(colors.primary,good,Color(0xFF008C9F),Color(0xFF8561C4))
+    val total=parts.sum()
+    Row(Modifier.fillMaxWidth().height(if(labels) 32.dp else 19.dp).background(colors.surfaceVariant,MaterialTheme.shapes.small)) {
+        parts.forEachIndexed { i,n -> if(n>0) {
+            val portion=n.toFloat()/total
+            Box(Modifier.weight(portion).fillMaxHeight().background(palette[i%palette.size]),contentAlignment=Alignment.Center) {
+                if(labels && portion>.095f) Text(percent(n,total).replace(",0 ","").replace(" ",""),color=if(palette[i%palette.size].luminance()>.42f) Color.Black else Color.White,
+                    fontSize=if(portion<.16f) 11.sp else 14.sp,fontWeight=FontWeight.Bold)
+            }
+        } }
+    }
+}
+@Composable internal fun Mode(monthly:Boolean,select:(Boolean)->Unit) {
+    Row(Modifier.fillMaxWidth().background(colors.surfaceVariant,MaterialTheme.shapes.medium)) {
+        listOf("Разово","Ежемесячно").forEachIndexed { i,s ->
+            val active=(i==1)==monthly
+            Box(Modifier.weight(1f).background(if(active) colors.secondaryContainer else Color.Transparent,MaterialTheme.shapes.medium)
+                .clickable { select(i==1) }.heightIn(min=44.dp),contentAlignment=Alignment.Center) {
+                Text(s,fontWeight=if(active) FontWeight.Bold else FontWeight.Medium)
+            }
+        }
+    }
+}
+@Composable internal fun BalanceChart(rows:List<ProjectionMonth>,opening:Long) {
+    val blue=colors.primary
+    val gray=colors.outline.copy(alpha=.68f)
+    val top=maxOf(1L,opening,rows.maxOf { it.base })
+    Caption("Остаток долга · от "+money(opening))
+    Canvas(Modifier.fillMaxWidth().height(137.dp)) {
+        repeat(5) { i -> drawLine(gray.copy(alpha=.22f),androidx.compose.ui.geometry.Offset(0f,size.height*i/4),androidx.compose.ui.geometry.Offset(size.width,size.height*i/4)) }
+        fun line(color:Color,values:List<Long>) {
+            fun point(i:Int,v:Long)=androidx.compose.ui.geometry.Offset(size.width*i/values.size,size.height*(1-v.toFloat()/top))
+            var last=point(0,opening)
+            values.forEachIndexed { i,v ->
+                val next=point(i+1,v)
+                drawLine(color,last,next,3.dp.toPx(),cap=StrokeCap.Round)
+                last=next
+            }
+        }
+        line(gray,rows.map { it.base })
+        line(blue,rows.map { it.left })
+    }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+        Caption(rows.first().date.ruDay("LLL yyyy")); Caption(rows.last().date.ruDay("LLL yyyy"))
+    }
+    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        Text("━ С доплатой",color=blue); Text("━ Без доплаты",color=gray)
+    }
+}

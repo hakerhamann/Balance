@@ -128,6 +128,16 @@ class BalanceImport private constructor(private val root: JsonObject, private va
             val day = item.day
             val history = book.imports.filter { it.debtId==id }
             if (history.any { it.fingerprint==hash }) continue
+            if (root.str("mode")=="PATCH" || "baseBatch" in p) {
+                valid(target!=null && item.linked==target && history.isNotEmpty() &&
+                    history.last().batch==p.str("baseBatch") && day==old?.day &&
+                    book.observations(id).lastOrNull()?.batch==p.str("baseBatch") &&
+                    operations.isEmpty() && p.keys.all { it in setOf("id","name","owner","bank","type","sourceId",
+                        "asOf","baseBatch","repayment","accrual","rounding","allocation","values") } &&
+                    p["values"]?.jsonObject.orEmpty().keys.all { it in setOf("GRACE","STOP","MINIMUM","PAID","MIN_RATE","FLOOR") },
+                    "$key · нужна актуальная версия существующего договора без операций")
+                warnings += "$key · уточнение условий без изменения остатка"
+            }
             if (day < old?.day.orEmpty()) {
                 warnings += "$key · сведения устарели, продукт пропущен"
                 continue
@@ -264,6 +274,7 @@ class BalanceImport private constructor(private val root: JsonObject, private va
             if (due==UNKNOWN_DATE || debt.payment==0L && first==null) warnings += "$key · уточните дату и сумму платежа"
             if (x.principal==null) warnings += "$key · без основного долга расчёт процентов недоступен"
             if (TOTAL !in state && x.principal!=null) warnings += "$key · итог по известным частям задолженности"
+            if ("repayment" in p) warnings += "$key · условия погашения: " + p["repayment"]
             if (card && windows.isEmpty() && GRACE !in state) warnings += "$key · льгота неизвестна"
             if (target!=null && next.active.any { it.debtId==id && it.date<=day && it.date>old?.day.orEmpty() })
                 warnings += "$key · остаток заменит расчёт по операциям до $day включительно"

@@ -13,10 +13,10 @@ internal fun valid(condition: Boolean, field: String) {
 
 // Читаем только поставляемую схему. Ссылки всегда локальны.
 internal object ImportSchema {
-    private val schema by lazy {
-        val stream = checkNotNull(javaClass.getResourceAsStream("/balance-import-v1.schema.json"))
+    private val schemas by lazy { (1..2).associateWith { version ->
+        val stream = checkNotNull(javaClass.getResourceAsStream("/balance-import-v$version.schema.json"))
         Json.parseToJsonElement(stream.bufferedReader().use { it.readText() }).jsonObject
-    }
+    } }
 
     fun read(bytes: ByteArray): JsonObject {
         valid(bytes.size in 1..1048576, "размер файла до 1 МБ")
@@ -24,7 +24,8 @@ internal object ImportSchema {
             val text = bytes.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF")
             guard(text)
             val root = Json.parseToJsonElement(text)
-            checkNode(root, schema, "Balance Import")
+            val schema = schemas[root.jsonObject.str("version")?.toIntOrNull()] ?: throw ImportConflict("Неизвестная версия")
+            checkNode(root, schema, "Balance Import", schema)
             return root.jsonObject
         } catch (e: ImportConflict) {
             throw e
@@ -63,9 +64,9 @@ internal object ImportSchema {
         }
     }
 
-    private fun checkNode(value: JsonElement, rule: JsonObject, path: String) {
+    private fun checkNode(value: JsonElement, rule: JsonObject, path: String, schema: JsonObject) {
         rule.str("\$ref")?.let {
-            return checkNode(value, schema.getValue("\$defs").jsonObject.getValue(it.substringAfterLast('/')).jsonObject, path)
+            return checkNode(value, schema.getValue("\$defs").jsonObject.getValue(it.substringAfterLast('/')).jsonObject, path, schema)
         }
         rule["const"]?.let { return valid(value == it, path) }
         when (rule.str("type")) {
@@ -78,13 +79,13 @@ internal object ImportSchema {
                 }
                 value.jsonObject.forEach { (key,v) ->
                     valid(key in props, "$path · неизвестный параметр")
-                    checkNode(v, props.getValue(key).jsonObject, "$path.$key")
+                    checkNode(v, props.getValue(key).jsonObject, "$path.$key", schema)
                 }
             }
             "array" -> {
                 valid(value is JsonArray && value.size.toLong() in rule.num("minItems")!!..rule.num("maxItems")!!, path)
                 value.jsonArray.forEachIndexed { index, v ->
-                    checkNode(v, rule.getValue("items").jsonObject, "$path[${index+1}]")
+                    checkNode(v, rule.getValue("items").jsonObject, "$path[${index+1}]", schema)
                 }
             }
             "integer" -> valid(value is JsonPrimitive && !value.isString &&

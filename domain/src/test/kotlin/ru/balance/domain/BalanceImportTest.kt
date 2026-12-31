@@ -127,7 +127,7 @@ class BalanceImportTest {
 
     @Test fun rejectBrokenDataWithoutPartialCommit() {
         val file=text("family-portfolio")
-        for (invalid in listOf("{",file.replace("\"version\": 1","\"version\": 2"),
+        for (invalid in listOf("{",file.replace("\"version\": 1","\"version\": 3"),
             file.replace("\"version\": 1","\"version\": 1, \"version\": 1"),
             file.replace("2025-01-31","2025-02-30"),file.replace("12550","\"12550\""),
             file.replace("12550","9223372036854775808"),file.replace("12550","1.5"),
