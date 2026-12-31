@@ -7,7 +7,9 @@ old=${2:?Укажите дерево v1.5.1}
 device() { adb -s "$serial" "$@"; }
 [[ $(device shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
 [[ $(device shell getprop sys.boot_completed | tr -d '\r') == 1 ]]
-[[ -z $(device shell pm list packages ru.balance.dev) ]]
+device shell dumpsys user | grep "State: RUNNING_UNLOCKED" >/dev/null || { echo "Дождитесь разблокировки тестового AVD"; exit 1; }
+installed=$(device shell pm list packages ru.balance.dev)
+[[ -z $installed ]]
 apk=app/build/outputs/apk/debug/app-debug.apk
 tests=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 fingerprint() { apksigner verify --print-certs "$1" | awk '/Signer #1 certificate SHA-256 digest/ {print $NF}'; }
@@ -19,8 +21,8 @@ for root in "$old" .; do
     done
     version=23
     if [[ $root == "$old" ]]; then version=22; fi
-    aapt dump badging "$root/$apk" | grep "^package: name='ru.balance.dev' versionCode='$version'"
-    aapt dump badging "$root/$tests" | grep "^package: name='ru.balance.dev.test'"
+    aapt dump badging "$root/$apk" | grep -F "package: name='ru.balance.dev' versionCode='$version'"
+    aapt dump badging "$root/$tests" | grep -F "package: name='ru.balance.dev.test'"
 done
 install_pair() {
     for file in "$apk" "$tests"; do

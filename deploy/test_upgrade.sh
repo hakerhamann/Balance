@@ -17,7 +17,11 @@ grep -q 'Чтение Room из v1.5.1' storage/build/test-results/testDebugUnit
 # Новые условия внутри пакета v2 сохраняются при изменении книги старым клиентом.
 # Книга с историей ответов должна быть отклонена его строгим декодером.
 ./gradlew -PbalanceDev=true :domain:test --tests '*AdvisorTest.patchAndRevision' --rerun-tasks
-export B2_FIXTURES="$PWD/domain/build/fixtures"
+# Используем только пару из одного прогона. Повторный запуск тестов
+# создаёт другие UUID партий и метки времени в domain/build/fixtures.
+export B2_FIXTURES="$old/roundtrip"
+mkdir "$B2_FIXTURES"
+cp domain/build/fixtures/{compatible,rules-v2}.json "$B2_FIXTURES/"
 cp deploy/tests/MixedTest.kt "$old/domain/src/test/kotlin/ru/balance/domain/"
 (cd "$old" && ./gradlew -PbalanceDev=true :domain:test --tests '*MixedTest')
 python3 - "$B2_FIXTURES" <<'PY'
