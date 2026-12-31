@@ -26,10 +26,10 @@ import java.util.UUID
     Big("Выберите цель",size=22)
     Aim.entries.take(if(expanded) 9 else 5).forEach { goal ->
         val active=goal==selected
-        val label=calculation(book,n,day,today,goal,monthly,redirect) {
+        val label=calculation(book,n,day,today,goal,monthly,redirect,end,locks,excluded,methods) {
             if(monthly) {
-                val rows=book.months(day,n,redirect,goal,today,end)
-                rows.firstOrNull { it.left==0L }?.date?.ruDay("LLLL yyyy") ?: "Неполный горизонт"
+                val rows=book.months(day,n,redirect,goal,today,end,locks,excluded)
+                rows.firstOrNull { it.left==0L }?.asOf?.ruDay("LLLL yyyy") ?: "Неполный горизонт"
             } else {
                 val a=book.advise(n,day,today,goal,locks,excluded,methods)
                 when(goal) {
@@ -98,15 +98,8 @@ import java.util.UUID
             val later=calculation(book,goal,target,date,today) {
                 val start=today.plusMonths(1)
                 if(goal==1) {
-                    var lo=0L
-                    var hi=book.totalDebt
-                    fun possible(value:Long)=book.months(start,value,true,Aim.FAST,today)
-                        .firstOrNull { it.left==0L }?.date?.let { it<=date }==true
-                    while(lo<hi) {
-                        val mid=lo+(hi-lo)/2
-                        if(possible(mid)) hi=mid else lo=mid+1
-                    }
-                    if(possible(lo)) "Ежемесячно ≈ "+money(lo) else "Цель вне горизонта"
+                    val lo=book.goalAmount(goal,target,date,today,start)
+                    if(lo!=null) "Ежемесячно ≈ "+money(lo) else "Цель вне горизонта"
                 } else {
                     val result=book.advise(n,start,today,if(goal==0) Aim.LOAD else if(goal==3) Aim.COUNT else Aim.SAFE)
                     "При том же взносе через месяц · "+when(goal) {
@@ -143,6 +136,7 @@ import java.util.UUID
                 Column {
                     Title(m.date.ruDay("LLLL yyyy").replaceFirstChar { it.uppercase() })
                     Big(money(m.amounts.values.sum()),size=21)
+                    if(m.fees>0) Caption("Комиссии · "+money(m.fees))
                     Caption(m.amounts.keys.joinToString { id -> book.debts.single { it.id==id }.caption })
                     if(m.released>0) Text("+ "+money(m.released)+" освободится",color=good)
                     else if(m.paidOff.isNotEmpty()) Text("Задолженность будет погашена",color=good)

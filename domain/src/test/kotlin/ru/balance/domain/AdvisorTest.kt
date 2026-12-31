@@ -73,6 +73,7 @@ class AdvisorTest {
         val file=java.io.File("build/fixtures/rules-v2.json")
         file.parentFile!!.mkdirs()
         file.writeText(text)
+        java.io.File(file.parentFile,"compatible.json").writeText(codec.encodeToString(Book.serializer(),changed.copy(answers=emptyList())))
         assertEquals(changed,codec.decodeFromString<Book>(text).checked())
         assertTrue(runCatching { BalanceImport.read(patch,changed).preview(3) }.isFailure)
     }

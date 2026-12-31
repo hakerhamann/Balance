@@ -1,6 +1,7 @@
 package ru.balance.storage
 
 import java.io.File
+import androidx.room.withTransaction
 import java.time.LocalDate
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
@@ -19,11 +20,14 @@ import ru.balance.domain.*
 class UpgradeReadTest {
     @Test fun existingDatabaseWithoutSourceFiles() = runBlocking {
         val ctx=RuntimeEnvironment.getApplication()
-        val path=File("build/previous")
-        val dir=if(File(path,"old.db").exists()) path else File("build/upgrade").also { UpgradeFixtureTest().generate() }
+        val dir=File("build/previous")
+        if(!dir.exists() && System.getenv("BALANCE_REQUIRE_151")!="1")
+            org.junit.Assume.assumeTrue("Запустите deploy/test_upgrade.sh",false)
+        check(File(dir,"version").readText().trim()=="15ed3a7")
+        println("Чтение Room из v1.5.1 (15ed3a7)")
         val destination=ctx.getDatabasePath("balance.db")
         destination.parentFile!!.mkdirs()
-        if(dir==path) File(dir,"old.db").copyTo(destination,overwrite=false)
+        File(dir,"old.db").copyTo(destination,overwrite=false)
         val vault=Vault { SecretKeySpec(ByteArray(32) { it.toByte() },"AES") }
         val expected=File(dir,"expected.sha256").readBytes()
         val backup=File(dir,"old.bala").inputStream().use { Backup.decrypt("demo","synthetic-test-only".toCharArray(),it) }
@@ -51,6 +55,16 @@ class UpgradeReadTest {
                 val actual=java.security.MessageDigest.getInstance("SHA-256").digest(codec.encodeToString(book).toByteArray())
                 assertArrayEquals(expected,actual)
                 assertEquals(1,local.db.pages().pending(space))
+                val failure=runCatching {
+                    local.db.withTransaction {
+                        local.db.journal().clearQueue(space)
+                        local.db.journal().remove(space)
+                        throw android.database.sqlite.SQLiteFullException()
+                    }
+                }.exceptionOrNull()
+                assertTrue(failure is android.database.sqlite.SQLiteFullException)
+                assertEquals(1,local.db.pages().pending(space))
+                assertArrayEquals(bytes,local.db.unpack(space,vault)!!.second)
             } finally { local.close() }
         }
     }

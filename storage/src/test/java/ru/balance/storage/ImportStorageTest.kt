@@ -59,6 +59,29 @@ class ImportStorageTest {
         assertThrows(Exception::class.java) { Json.decodeFromString<Book>(payload.replaceFirst("\"bankHistory\":","\"rawOCR\":0,\"bankHistory\":")) }
     }
 
+    @Test fun advisorAcrossTwoDevicesAndBackup() {
+        val today=java.time.LocalDate.of(2026,1,1)
+        val base=Book(accounts=listOf(Account("Счёт",200000,id="wallet")),members=listOf("Муж","Жена"))
+        val book=BalanceImport.read(java.io.File("../examples/import/loan-v2.json").readBytes(),base).preview(1).result.book
+        val debt=book.debts.single()
+        val codec=Json { encodeDefaults=true }
+        val a=book.scheduleContributions(today.plusDays(2),mapOf(debt.id to 30000L),2,today)
+            .answer(debt,today,3,Reply.UNKNOWN)
+        val payload=codec.encodeFamilyBook(a)
+        val b=codec.decodeFamilyBook(payload).checked()
+        assertEquals(a,b)
+        val dir=java.io.File("build/fixtures").apply { mkdirs() }
+        java.io.File(dir,"advisor.json").writeText(payload.toString())
+        val payDay=today.plusDays(2)
+        val paid=b.recordContribution(debt,"wallet",5000L,0,payDay,payDay,"Жена","unique",b.savedPlans.single().id)
+        val received=codec.decodeFamilyBook(codec.encodeFamilyBook(paid)).checked()
+        assertEquals(25000L,a.savedPlans.single().remaining(received)[debt.id])
+        val out=ByteArrayOutputStream()
+        val pass=java.util.UUID.randomUUID().toString().toCharArray()
+        Backup.encrypt("demo",received,pass,out)
+        assertEquals(received,Backup.decrypt("demo",pass,out.toByteArray().inputStream()))
+    }
+
     @Test fun deleteLastProductKeepsTransactionsAndSurvivesSync() {
         val account=Account("Счёт",500000)
         val base=Book(accounts=listOf(account),members=listOf("Муж","Жена"))

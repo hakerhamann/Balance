@@ -5,12 +5,16 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
@@ -37,9 +41,11 @@ internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Col
     Text(text,fontSize=size.sp,lineHeight=(size+6).sp,fontWeight=FontWeight.Bold,color=color)
 }
 @Composable internal fun MoneyInput(label:String,value:String,small:Boolean=false,change:(String)->Unit) {
+    val focus=LocalFocusManager.current
     OutlinedTextField(value,{ change(it.take(16)) },Modifier.fillMaxWidth(),singleLine=true,
         label=if(label.isBlank()) null else ({ Text(label) }),suffix={Text("₽")},
-        visualTransformation=groupedMoney,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),
+        visualTransformation=groupedMoney,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Done),
+        keyboardActions=KeyboardActions(onDone={ focus.clearFocus() }),
         textStyle=LocalTextStyle.current.copy(fontWeight=FontWeight.Bold,fontSize=if(small) 18.sp else 25.sp),
         colors=OutlinedTextFieldDefaults.colors(unfocusedContainerColor=colors.surface,focusedContainerColor=colors.surface),
         shape=RoundedCornerShape(10.dp))
@@ -78,13 +84,18 @@ internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Col
     }
 }
 @Composable internal fun BankMark(d:Debt) {
-    Icon(if(d.card) Icons.Outlined.CreditCard else Icons.Outlined.AccountBalance,null,
-        Modifier.background(colors.secondaryContainer,RoundedCornerShape(9.dp)).padding(8.dp).size(23.dp),tint=colors.primary)
+    val palette=listOf(Color(0xFF1954CA),Color(0xFF006C53),Color(0xFFA42F38),Color(0xFF6142AC))
+    val mark=palette[Math.floorMod(d.caption.hashCode(),palette.size)]
+    Box(Modifier.size(39.dp).background(mark,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center) {
+        if(d.bank.isNotBlank()) Text(d.bank.trim().take(1).uppercase(),fontWeight=FontWeight.Bold,
+            fontSize=19.sp,color=Color.White)
+        else Icon(if(d.card) Icons.Outlined.CreditCard else Icons.Outlined.AccountBalance,null,tint=Color.White)
+    }
 }
 @Composable internal fun Shares(parts:List<Long>,labels:Boolean=true) {
     val palette=listOf(colors.primary,good,Color(0xFF008C9F),Color(0xFF8561C4))
     val total=parts.sum()
-    Row(Modifier.fillMaxWidth().height(if(labels) 32.dp else 19.dp).background(colors.surfaceVariant,MaterialTheme.shapes.small)) {
+    Row(Modifier.fillMaxWidth().height(if(labels) 32.dp else 19.dp).clip(MaterialTheme.shapes.small).background(colors.surfaceVariant,MaterialTheme.shapes.small)) {
         parts.forEachIndexed { i,n -> if(n>0) {
             val portion=n.toFloat()/total
             Box(Modifier.weight(portion).fillMaxHeight().background(palette[i%palette.size]),contentAlignment=Alignment.Center) {
@@ -107,22 +118,36 @@ internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Col
 }
 @Composable internal fun BalanceChart(rows:List<ProjectionMonth>,opening:Long) {
     val blue=colors.primary
-    val gray=colors.outline.copy(alpha=.68f)
-    val top=maxOf(1L,opening,rows.maxOf { it.base })
+    val gray=colors.onSurfaceVariant.copy(alpha=.86f)
+    val top=maxOf(1L,opening,rows.maxOf { maxOf(it.base,it.left) })
     Caption("Остаток долга · от "+money(opening))
-    Canvas(Modifier.fillMaxWidth().height(137.dp)) {
-        repeat(5) { i -> drawLine(gray.copy(alpha=.22f),androidx.compose.ui.geometry.Offset(0f,size.height*i/4),androidx.compose.ui.geometry.Offset(size.width,size.height*i/4)) }
-        fun line(color:Color,values:List<Long>) {
-            fun point(i:Int,v:Long)=androidx.compose.ui.geometry.Offset(size.width*i/values.size,size.height*(1-v.toFloat()/top))
-            var last=point(0,opening)
-            values.forEachIndexed { i,v ->
-                val next=point(i+1,v)
-                drawLine(color,last,next,3.dp.toPx(),cap=StrokeCap.Round)
-                last=next
+    Row(Modifier.fillMaxWidth()) {
+        Column(Modifier.height(137.dp).padding(end=6.dp),verticalArrangement=Arrangement.SpaceBetween,
+            horizontalAlignment=Alignment.End) {
+            for(i in 4 downTo 0) {
+                val value=top/4*i
+                Caption(when {
+                    value>=100000000 -> (value/1000000L).let { "${it/100},${it%100/10} млн" }
+                    value>=100000 -> "${value/100000} тыс."
+                    else -> (value/100).toString()
+                })
             }
         }
-        line(gray,rows.map { it.base })
-        line(blue,rows.map { it.left })
+        Canvas(Modifier.weight(1f).height(137.dp)) {
+            repeat(5) { i -> drawLine(gray.copy(alpha=.22f),androidx.compose.ui.geometry.Offset(size.width*i/4,0f),androidx.compose.ui.geometry.Offset(size.width*i/4,size.height)) }
+            repeat(5) { i -> drawLine(gray.copy(alpha=.22f),androidx.compose.ui.geometry.Offset(0f,size.height*i/4),androidx.compose.ui.geometry.Offset(size.width,size.height*i/4)) }
+            fun line(color:Color,values:List<Long>) {
+                fun point(i:Int,v:Long)=androidx.compose.ui.geometry.Offset(size.width*i/values.size,size.height*(1-v.toFloat()/top))
+                var last=point(0,opening)
+                values.forEachIndexed { i,v ->
+                    val next=point(i+1,v)
+                    drawLine(color,last,next,3.dp.toPx(),cap=StrokeCap.Round)
+                    last=next
+                }
+            }
+            line(gray,rows.map { it.base })
+            line(blue,rows.map { it.left })
+        }
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
         Caption(rows.first().date.ruDay("LLL yyyy")); Caption(rows.last().date.ruDay("LLL yyyy"))

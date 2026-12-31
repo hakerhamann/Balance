@@ -57,6 +57,7 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
     var excluded by rememberSaveable { mutableStateOf(setOf<String>()) }
     var methods by rememberSaveable { mutableStateOf(mapOf<String,Boolean>()) }
     var plan by rememberSaveable { mutableStateOf(mapOf<String,Long>()) }
+    var planId by rememberSaveable { mutableStateOf<String?>(null) }
     var recorded by rememberSaveable { mutableStateOf(listOf<String>()) }
     var success by rememberSaveable { mutableStateOf("") }
     var paymentDate by rememberSaveable { mutableStateOf(today) }
@@ -72,20 +73,21 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
         detailAmount=if(value>0) value.input() else ""
         push(if(item.card) 5 else 4)
     }
-    fun execute(items:Map<String,Long>,day:LocalDate) {
+    fun execute(items:Map<String,Long>,day:LocalDate,id:String?=null) {
         if(items.isEmpty()) { error="Нет взносов к выполнению";return }
-        plan=items; paymentDate=day; recorded=emptyList(); success=""; push(12)
+        planId=id;plan=items; paymentDate=day; recorded=emptyList(); success=""; push(12)
     }
     fun valid():Boolean {
         error=when { amount<=0 -> "Введите свободную сумму"; date<today -> Issue.PAST.title; else -> "" }
         return error.isEmpty()
     }
     BackHandler { back() }
-    val payments=book.active.filter { it.id in recorded }
+    val saved=book.savedPlans.singleOrNull { it.id==planId }
+    val payments=saved?.payments(book) ?: book.active.filter { it.id in recorded }
     val paid=payments.groupBy { it.debtId }.mapValues { it.value.sumOf(Entry::amount) }
-    val remaining=plan.mapValues { (id,n) -> n-(paid[id] ?: 0L) }
+    val remaining=plan.mapValues { (id,n) -> (n-(paid[id] ?: 0L)).coerceAtLeast(0) }
     val scroll=key(page) { rememberScrollState() }
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=Gutter,vertical=10.dp),
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll).padding(horizontal=Gutter,vertical=10.dp),
         verticalArrangement=Arrangement.spacedBy(11.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             IconButton({back()}) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Назад") }
@@ -95,7 +97,15 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
             }
         }
         if(error.isNotBlank()) Text(error,color=colors.error)
-        if(open.isEmpty() && page !in listOf(11,12)) { Panel { Title("Нет долгов для расчёта") };return@Column }
+        if(open.isEmpty() && page !in listOf(11,12)) {
+            Panel { Title("Нет долгов для расчёта") }
+            book.savedPlans.forEach { row ->
+                Link("План · "+LocalDate.parse(row.date).ruDay()) {
+                    execute(row.amounts,LocalDate.parse(row.date),row.id)
+                }
+            }
+            return@Column
+        }
         if(page==1 || page==7 || page in 4..5 && path.size>1 && path[path.lastIndex-1] in listOf(1,7)) {
             Row(Modifier.fillMaxWidth().then(if(large) Modifier.horizontalScroll(rememberScrollState()) else Modifier),horizontalArrangement=if(large) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween) {
                 listOf("Советник","План","Калькулятор").forEachIndexed { i,text ->
@@ -115,7 +125,7 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
             }
         }
         val rows=if(page in listOf(7,10) && amount>0 && date>=today)
-            calculation(book,date,today,amount,redirect,aim,end) { book.months(date,amount,redirect,aim,today,end) } else null
+            calculation(book,date,today,amount,redirect,aim,end,locks,excluded) { book.months(date,amount,redirect,aim,today,end,locks,excluded) } else null
         when(page) {
             1 -> {
                 Panel {
@@ -149,7 +159,19 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
                         }
                     }
                 }
-                val risk=open.filter { it.card }.minByOrNull { book.graceTarget(it,today)?.first ?: it.due }
+                book.savedPlans.sortedBy { it.date }.forEach { row ->
+                    val left=row.remaining(book).values.sum()
+                    Link("План · "+LocalDate.parse(row.date).ruDay()+" · "+if(left==0L) "выполнен" else money(left)) {
+                        execute(row.amounts,LocalDate.parse(row.date),row.id)
+                    }
+                }
+                val risk=open.filter { item ->
+                    item.card && book.answers.lastOrNull { it.debtId==item.id }?.let { row ->
+                        val due=book.graceTarget(item,today)?.first ?: item.due
+                        row.reply!=Reply.CONFIRMED && row.date==today.toString() &&
+                            row.period==due.take(7) && row.batch==book.observations(item.id).lastOrNull()?.batch
+                    }!=true
+                }.minByOrNull { book.graceTarget(it,today)?.first ?: it.due }
                 if(risk!=null) {
                     val deadline=book.graceTarget(risk,today)?.first ?: risk.due
                     Banner("Проверить льготу · "+risk.caption+if(deadline!=UNKNOWN_DATE) " · "+LocalDate.parse(deadline).ruDay() else "",true) {
@@ -184,10 +206,11 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
                                 BankMark(item)
                                 Column(Modifier.weight(1f)) {
                                     Title(item.caption)
+                                    if(large || money(q.applied).length>12) Title(money(q.applied))
                                     Caption(item.subtitle)
                                     Caption(if(item.card) "Снизить долг" else if(q.lower) "Снизить платёж" else "Сократить срок")
                                 }
-                                Title(money(q.applied))
+                                if(!large && money(q.applied).length<=12) Title(money(q.applied))
                                 Icon(Icons.Outlined.KeyboardArrowRight,"Подробнее")
                             }
                         }
@@ -281,20 +304,37 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
                 path=listOf(1,if(monthly) 7 else 2)
             }
             10 -> if(rows!=null) Timeline(book,rows,amount) { execute(it.amounts,it.date) }
-            11 -> if(d!=null) ConfirmContribution(doc,d,remaining[d.id] ?: 0L,paymentDate,today,slot,save,{back()}) { id ->
+            11 -> if(d!=null) ConfirmContribution(doc,d,remaining[d.id] ?: 0L,paymentDate,today,slot,planId,save,{back()}) { id ->
                 recorded=recorded+id;success=id;back()
             }
             12 -> {
+                if(planId!=null && saved?.amounts!=plan) {
+                    Banner("План изменён. Откройте его заново.",true)
+                    return@Column
+                }
                 val last=payments.find { it.id==success }
                 Panel {
                     if(last!=null) {
-                        Text("✓  Платёж записан",color=good,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-                        Big(money(last.amount))
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Outlined.CheckCircle,null,Modifier.size(36.dp),tint=good)
+                            Column {
+                                Text("Платёж записан",color=good,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                                Big(money(last.amount))
+                            }
+                        }
                     } else Title("Прогресс погашения")
                     LinearProgressIndicator(progress={paid.values.sum().toFloat()/plan.values.sum().coerceAtLeast(1)},
                         modifier=Modifier.fillMaxWidth().height(17.dp),trackColor=colors.secondaryContainer)
                     Caption("Выполнено "+money(paid.values.sum())+" из "+money(plan.values.sum()))
                 }
+                if(saved==null && payments.isEmpty() && paymentDate>=today) {
+                    if(doc.space.startsWith("cloud:")) Caption("Перед сохранением плана обновите оба телефона до 2.0.")
+                    Link("Сохранить план на "+paymentDate.ruDay()) {
+                        val updated=runCatching { book.scheduleContributions(paymentDate,plan,doc.revision,today) }
+                        updated.onSuccess { next -> save(next) { planId=next.savedPlans.last().id } }
+                            .onFailure { error="Проверьте договоры и ранее сохранённые планы" }
+                    }
+                } else if(saved!=null) Caption("План сохранён · "+paymentDate.ruDay())
                 plan.forEach { (id,value) ->
                     val item=book.debts.find { it.id==id }
                     val rest=remaining.getValue(id)
