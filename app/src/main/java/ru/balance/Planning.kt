@@ -44,7 +44,8 @@ internal fun Book.Planning(
     save: (Book) -> Unit,
     go: (String) -> Unit,
     back: () -> Unit,
-    local: Boolean = true
+    local: Boolean = true,
+    finish: ((Book)->Unit)? = null
 ) {
     val today = LocalDate.now()
     when {
@@ -68,7 +69,7 @@ internal fun Book.Planning(
             val id = route.substringAfter(':', "")
             val old = plans.find { it.id == id }
             if (id.isNotEmpty() && old == null) Caption("Запись удалена")
-            else planEditor(old, go) { save(it); back() }
+            else planEditor(old, go, finish ?: { save(it); back() })
         }
     }
 }

@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -29,7 +31,7 @@ import ru.balance.domain.*
 
 internal fun LocalDate.ruDay(pattern:String="d MMMM")=format(DateTimeFormatter.ofPattern(pattern,Locale.forLanguageTag("ru")))
 internal val Debt.caption get()=bank.ifBlank { name }
-internal val Debt.subtitle get()=listOf(owner,if(card) "Карта" else type,name.takeIf { it!=caption }.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
+internal val Debt.subtitle get()=listOf(owner,if(card) "Карта" else type,name.takeIf { it!=caption }.orEmpty()).filter { it.isNotBlank() }.distinct().joinToString(" · ")
 internal val colors @Composable get()=MaterialTheme.colorScheme
 internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Color(0xFF71DB99) else Positive
 
@@ -40,9 +42,9 @@ internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Col
 @Composable internal fun Big(text:String,color:Color=colors.onSurface,size:Int=30) {
     Text(text,fontSize=size.sp,lineHeight=(size+6).sp,fontWeight=FontWeight.Bold,color=color)
 }
-@Composable internal fun MoneyInput(label:String,value:String,small:Boolean=false,change:(String)->Unit) {
+@Composable internal fun MoneyInput(label:String,value:String,small:Boolean=false,modifier:Modifier=Modifier,change:(String)->Unit) {
     val focus=LocalFocusManager.current
-    OutlinedTextField(value,{ change(it.take(16)) },Modifier.fillMaxWidth(),singleLine=true,
+    OutlinedTextField(value,{ change(it.take(16)) },modifier.fillMaxWidth(),singleLine=true,
         label=if(label.isBlank()) null else ({ Text(label) }),suffix={Text("₽")},
         visualTransformation=groupedMoney,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal,imeAction=ImeAction.Done),
         keyboardActions=KeyboardActions(onDone={ focus.clearFocus() }),
@@ -63,7 +65,7 @@ internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Col
 @Composable internal fun Picker(label:String,values:List<String>,select:(Int)->Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
-        Row(Modifier.fillMaxWidth().heightIn(min=44.dp).clickable { menu=true },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable { menu=true },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Outlined.CreditCard,null,tint=colors.primary)
             Text(label,Modifier.weight(1f),fontWeight=FontWeight.Medium)
             Icon(Icons.Outlined.KeyboardArrowDown,"Выбрать")
@@ -85,7 +87,12 @@ internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Col
 }
 @Composable internal fun BankMark(d:Debt) {
     val palette=listOf(Color(0xFF1954CA),Color(0xFF006C53),Color(0xFFA42F38),Color(0xFF6142AC))
-    val mark=palette[Math.floorMod(d.caption.hashCode(),palette.size)]
+    val mark=when {
+        d.caption.contains("сбер",true) -> Color(0xFF128335)
+        d.caption.contains("альфа",true) -> Color(0xFFC52030)
+        d.caption.contains("ozon",true) || d.caption.contains("озон",true) -> Color(0xFF1559DD)
+        else -> palette[Math.floorMod(d.caption.hashCode(),palette.size)]
+    }
     Box(Modifier.size(39.dp).background(mark,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center) {
         if(d.bank.isNotBlank()) Text(d.bank.trim().take(1).uppercase(),fontWeight=FontWeight.Bold,
             fontSize=19.sp,color=Color.White)
@@ -105,12 +112,15 @@ internal val good @Composable get()=if(colors.background==Color(0xFF10151D)) Col
         } }
     }
 }
-@Composable internal fun Mode(monthly:Boolean,select:(Boolean)->Unit) {
+@Composable internal fun Mode(monthly:Boolean,select:(Boolean)->Unit) =
+    Segments(listOf("Разово","Ежемесячно"),if(monthly) 1 else 0) { select(it==1) }
+
+@Composable internal fun Segments(names:List<String>,selected:Int,select:(Int)->Unit) {
     Row(Modifier.fillMaxWidth().background(colors.surfaceVariant,MaterialTheme.shapes.medium)) {
-        listOf("Разово","Ежемесячно").forEachIndexed { i,s ->
-            val active=(i==1)==monthly
+        names.forEachIndexed { i,s ->
+            val active=i==selected
             Box(Modifier.weight(1f).background(if(active) colors.secondaryContainer else Color.Transparent,MaterialTheme.shapes.medium)
-                .clickable { select(i==1) }.heightIn(min=44.dp),contentAlignment=Alignment.Center) {
+                .semantics { this.selected=active }.clickable { select(i) }.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
                 Text(s,fontWeight=if(active) FontWeight.Bold else FontWeight.Medium)
             }
         }

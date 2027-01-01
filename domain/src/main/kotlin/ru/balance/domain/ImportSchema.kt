@@ -102,7 +102,9 @@ internal object ImportSchema {
                     "date" -> valid(runCatching { LocalDate.parse(s) }.isSuccess, path)
                     "date-time" -> valid(runCatching { OffsetDateTime.parse(s) }.isSuccess, path)
                 }
-                valid(!Regex("(?:[0-9][ -]?){13}").containsMatchIn(s), "$path · уберите полные номера")
+                // Идентификатор партии сверяется с UUID существующего импорта.
+                val batch = path.endsWith(".baseBatch") && runCatching { java.util.UUID.fromString(s).toString()==s }.getOrDefault(false)
+                valid(batch || !Regex("(?:[0-9][ -]?){13}").containsMatchIn(s), "$path · уберите полные номера")
             }
             else -> error("Неизвестный тип схемы")
         }

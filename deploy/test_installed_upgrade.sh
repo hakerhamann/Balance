@@ -2,7 +2,7 @@
 # Оба дерева должны быть собраны с -PbalanceDev=true и одинаковой тестовой подписью.
 set -euo pipefail
 serial=${1:?Укажите отдельный чистый эмулятор}
-old=${2:?Укажите дерево v1.5.1}
+old=${2:?Укажите дерево 15ed3a7 или 69fd19b}
 [[ $serial =~ ^emulator-[0-9]+$ ]]
 device() { adb -s "$serial" "$@"; }
 [[ $(device shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
@@ -19,15 +19,17 @@ for root in "$old" .; do
     for file in "$apk" "$tests"; do
         [[ $(fingerprint "$root/$file") == "$cert" ]]
     done
-    version=23
-    if [[ $root == "$old" ]]; then version=22; fi
+    version=24
+    if [[ $root == "$old" ]]; then
+        version=${3:?Укажите код старой сборки 22 или 23}
+        [[ $version == 22 || $version == 23 ]]
+    fi
     aapt dump badging "$root/$apk" | grep -F "package: name='ru.balance.dev' versionCode='$version'"
     aapt dump badging "$root/$tests" | grep -F "package: name='ru.balance.dev.test'"
 done
 install_pair() {
     for file in "$apk" "$tests"; do
-        device push -Z "$1/$file" /data/local/tmp/balance-test.apk
-        device shell pm install -r -t /data/local/tmp/balance-test.apk | grep Success
+        device install -r -t "$1/$file" | grep Success
     done
 }
 check_book() {
@@ -41,5 +43,11 @@ initial=$(identity)
 [[ -n $initial ]]
 install_pair .
 [[ $(identity) == "$initial" ]]
+device shell svc wifi disable
+device shell svc data disable
+device shell am force-stop ru.balance.dev
 check_book check
+device shell svc wifi enable
+device shell svc data enable
+device shell am force-stop ru.balance.dev
 check_book check

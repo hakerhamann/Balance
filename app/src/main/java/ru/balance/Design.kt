@@ -44,8 +44,8 @@ fun BalanceTheme(theme: String, content: @Composable () -> Unit) {
 
 @Composable
 fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = Corner, shadowElevation = 1.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .24f))) {
+    Surface(Modifier.fillMaxWidth(), shape = Corner, shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .57f))) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(5.dp), content = content)
     }
 }

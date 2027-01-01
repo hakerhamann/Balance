@@ -27,3 +27,12 @@ dependencies {
     implementation(libs.preferences)
     implementation(libs.work)
 }
+
+// Образцы разных версий создаются старым кодом в отдельных временных каталогах.
+tasks.withType<Test>().configureEach {
+    inputs.property("upgradeSource", providers.environmentVariable("BALANCE_UPGRADE_SOURCE").orElse(""))
+    inputs.property("require151", providers.environmentVariable("BALANCE_REQUIRE_151").orElse(""))
+    inputs.files(fileTree("build/previous"))
+    inputs.property("pairStep", providers.environmentVariable("BALANCE_PAIR_STEP").orElse(""))
+    inputs.property("pairDir", providers.environmentVariable("BALANCE_PAIR_DIR").orElse(""))
+}

@@ -21,14 +21,14 @@ class DemoPersistenceTest {
         assumeTrue(app.packageName == "ru.balance.dev")
         ui.waitUntil(20000) { ui.onAllNodesWithText("Открыть демо").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Открыть демо").performScrollTo().performClick()
-        ui.waitUntil(20000) { ui.onAllNodesWithText("Общий баланс").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(20000) { ui.onAllNodesWithText("Свободно до зарплаты").fetchSemanticsNodes().isNotEmpty() }
         val original = runBlocking { app.local.open("demo") }
-        ui.onNodeWithText("＋  Добавить операцию").performScrollTo().performClick()
+        ui.onNodeWithText("Расход").performScrollTo().performClick()
         ui.onNodeWithText("Сумма, ₽").performScrollTo().performTextReplacement("1,11")
-        ui.onNodeWithText("Сохранить").performScrollTo().performClick()
+        ui.onNodeWithText("Сохранить").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         ui.waitUntil(20000) { runBlocking { app.local.open("demo").revision > original.revision } }
         ui.activityRule.scenario.recreate()
-        ui.waitUntil(20000) { ui.onAllNodesWithText("Общий баланс").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(20000) { ui.onAllNodesWithText("Свободно до зарплаты").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(money(original.book.cash - 111L)).assertExists()
         val key = UUID.randomUUID().toString().toCharArray()
         val bytes = ByteArrayOutputStream()

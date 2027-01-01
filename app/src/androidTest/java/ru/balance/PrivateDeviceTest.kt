@@ -18,7 +18,7 @@ class PrivateDeviceTest {
         val cloud = (ui.activity.application as BalanceApp).cloud
         fun gate() {
             ui.waitUntil(90000) { ui.onAllNodesWithText("Жена").fetchSemanticsNodes().isNotEmpty() }
-            listOf("Открыть демо","Общий баланс","Настройки","Ещё","Вход","Создать семью")
+            listOf("Открыть демо","Свободно до зарплаты","Настройки","Семья","Вход","Создать семью")
                 .forEach { ui.onNodeWithText(it).assertDoesNotExist() }
         }
         gate()
@@ -34,7 +34,7 @@ class PrivateDeviceTest {
             check(cloud.flush(doc.space))
         }
         ui.activityRule.scenario.recreate()
-        ui.waitUntil(90000) { ui.onAllNodesWithText("Общий баланс").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(90000) { ui.onAllNodesWithText("Свободно до зарплаты").fetchSemanticsNodes().isNotEmpty() }
         check(cloud.document.value?.book?.accounts?.single()?.opening == 12345L)
         runBlocking { cloud.changeTheme("Тёмная"); cloud.flush(doc.space) }
         // Стенд отзывает телефон после сохранения темы.

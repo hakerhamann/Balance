@@ -168,7 +168,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 if (state.failed) AlertDialog(
                     onDismissRequest = {}, title = { Title("Ошибка хранилища") },
                     text = { Text("Не удалось прочитать или сохранить данные. Откройте пространство заново.") },
-                    confirmButton = { TextButton({ vm.leave() }) { Text("К выбору режима") } }
+                    confirmButton = { TextButton({ vm.retryOpen() }) { Text("Повторить") } },
+                    dismissButton = { TextButton({ vm.leave() }) { Text("К выбору режима") } }
                 )
             }
         }
@@ -178,7 +179,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 data class ScreenState(val doc: Document? = null, val busy: Boolean = false, val failed: Boolean = false, val notice: String = "")
 val Document.shared get() = space.startsWith("cloud:")
 
-class BalanceModel(app: Application, private val handle: SavedStateHandle) : AndroidViewModel(app) {
+class BalanceModel(app: Application, private val handle: SavedStateHandle,
+                   private val repository: BookRepository) : AndroidViewModel(app) {
+    constructor(app: Application, handle: SavedStateHandle) : this(app, handle, (app as BalanceApp).local)
     internal suspend fun plans(book: Book, strategy: Strategy, order: List<String>, extra: Long?, day: java.time.LocalDate) =
         withContext(Dispatchers.Default) {
             val base = book.plan(strategy, 0, order, today = day)
@@ -194,7 +197,6 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
 
     private val local = (app as BalanceApp).local
     val cloud = (app as BalanceApp).cloud
-    private val repository: BookRepository = local
     private val mutable = MutableStateFlow(ScreenState())
     val state = mutable.asStateFlow()
     internal val imports = Imports(app,viewModelScope)
@@ -235,6 +237,7 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
         imports.message="Импорт отменён"
     }
     val theme = local.theme
+    private var opening: String? = null
     init {
         viewModelScope.launch {
             cloud.signedIn.collect { signed ->
@@ -282,7 +285,7 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
                 val reason = when (e) {
                     is ru.balance.storage.FamilyLimit -> e.message.orEmpty()
                     is SupabaseException -> if (cloud.privateMode) {
-                        if (e.code == "occupied" || e.code.startsWith("transfer_")) "Роль занята. На прежнем телефоне откройте «Ещё» → «Мы вместе» → «Отвязать этот телефон»."
+                        if (e.code == "occupied" || e.code.startsWith("transfer_")) "Роль занята. На прежнем телефоне откройте «Семья» → шестерёнка → «Мы вместе» → «Отвязать этот телефон»."
                         else "Проверьте подключение и повторите попытку."
                     } else "Проверьте данные для входа, приглашение и права доступа."
                     is java.io.IOException -> "Нет сети или сервер временно недоступен. Повторите попытку."
@@ -304,10 +307,19 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
                 handle["space"] = result?.space
                 mutable.value = ScreenState(result)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { mutable.value = ScreenState(failed = true) }
+            catch (_: Exception) {
+                mutable.update { if(it.doc==null) ScreenState(failed=true)
+                    else it.copy(busy=false,notice="Изменения не сохранены. Проверьте хранилище и повторите.") }
+            }
         }
     }
-    fun open(space: String) { if (!cloud.privateMode) runChange { repository.open(space) } }
+    fun retryOpen() { opening?.let(::open) }
+    fun open(space: String) {
+        if (!cloud.privateMode && !mutable.value.busy) {
+            opening=space
+            runChange { repository.open(space) }
+        }
+    }
     fun save(doc: Document, book: Book) {
         if (doc.shared) network { cloud.save(doc, book) }
         else if (!cloud.privateMode) runChange { repository.save(doc, book) }
@@ -329,16 +341,20 @@ class BalanceModel(app: Application, private val handle: SavedStateHandle) : And
 private data class Tab(val path: String, val label: String, val image: ImageVector)
 private val tabs = listOf(
     Tab("home","Главная",Icons.Outlined.Home),
-    Tab("debts","Долги",Icons.Outlined.CreditCard),
-    Tab("expenses","Расходы",Icons.Outlined.ShoppingBag),
+    Tab("debts","Кредиты",Icons.Outlined.CreditCard),
+    Tab("add","Добавить",Icons.Outlined.Add),
     Tab("analytics","Аналитика",Icons.Outlined.BarChart),
-    Tab("more","Ещё",Icons.Outlined.MoreHoriz)
+    Tab("house","Семья",Icons.Outlined.People)
 )
 private val titles = tabs.associate { it.path to it.label } + mapOf(
     "signals" to "Банковские уведомления", "import" to "Импорт из JSON", "cycle" to "Расчётный период", "method" to "Начисление процентов", "newRate" to "Новая ставка", "rules" to "Тариф карты",
     "statements" to "Выписки и льготы", "rates" to "Ставки", "archive" to "Архив кредитов",
     "health" to "Здоровье семьи", "spending" to "Анализ расходов", "forecast" to "Календарь платежей",
-    "home" to "Наши финансы", "accounts" to "Счета и банки", "budget" to "Семейный бюджет",
+    "more" to "Настройки семьи", "expenses" to "Журнал операций", "allDebts" to "Все договоры",
+    "months" to "История месяцев", "reports" to "Подробная аналитика", "terms" to "Условия договора",
+    "payday" to "Финансовый прогноз", "chooseDebt" to "Платёж по кредиту", "schedule" to "График платежей",
+    "creditCalendar" to "Кредиты", "quickExpense" to "Новый расход", "quickIncome" to "Новый доход",
+    "quickTransfer" to "Новый перевод", "posting" to "Операция", "mark" to "Отметить оплату", "accounts" to "Счета и банки", "budget" to "Семейный бюджет",
     "goals" to "Финансовые цели", "calendar" to "Календарь платежей",
     "planned" to "Плановые операции", "addPlan" to "Плановая операция", "plan" to "План погашения",
     "calculator" to "Досрочное погашение", "spontaneous" to "Спонтанные покупки",
@@ -350,15 +366,36 @@ private val titles = tabs.associate { it.path to it.label } + mapOf(
     "profile" to "Профиль и доступ", "start" to "Первые шаги"
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val holder = rememberSaveableStateHolder()
-    Scaffold(bottomBar = { BalanceBar(selected) { selected=it } }) { insets ->
+    val slot = if (doc.shared) vm.cloud.slot else 1
+    val settings = rememberPreferences(doc.space, slot)
+    val prefs=settings.prefs
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var hidden by remember(prefs) { mutableStateOf(prefs.getBoolean("hidden", false)) }
+    val eye = { hidden = !hidden; prefs.edit().putBoolean("hidden", hidden).apply() }
+    val density=androidx.compose.ui.platform.LocalDensity.current
+    val keyboard=WindowInsets.ime.getBottom(density)>WindowInsets.navigationBars.getBottom(density)
+    Scaffold(bottomBar = { if(!keyboard) BalanceBar(selected) { if (it == 2) adding = true else selected=it } }) { insets ->
         holder.SaveableStateProvider(selected) {
             val nav = rememberNavController()
             val root = tabs[selected].path
-            val go: (String) -> Unit = { nav.navigate("page/$it") }
+            val go: (String) -> Unit = { target ->
+                if (target == root) nav.popBackStack("page/$root", false)
+                else if(nav.currentBackStackEntry?.arguments?.getString("route")!=target) nav.navigate("page/$target") {
+                    if(target in setOf("debts","calculator","creditCalendar") &&
+                        nav.currentBackStackEntry?.arguments?.getString("route") in setOf("debts","calculator","creditCalendar"))
+                        popUpTo("page/$root") { inclusive=false }
+                }
+            }
+            if (adding) ModalBottomSheet(onDismissRequest = { adding = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = colors.surface) {
+                AddActions { adding = false; go(it) }
+            }
             val back: () -> Unit = { nav.popBackStack() }
             LaunchedEffect(vm.imports.incoming,doc.space) {
                 val inputs=vm.imports.incoming
@@ -379,6 +416,18 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                 composable("page/{route}") { stack ->
                     val route = stack.arguments!!.getString("route")!!
                     val page = route.substringBefore(':')
+                    val id = route.substringAfter(':', "")
+                    val contract = doc.book.debts.find { it.id == id.substringBefore('|') }
+                    val compact = page in setOf("home","debts","creditCalendar","analytics","house","debt","payday")
+                    if (hidden && !compact && page !in setOf("more","settings","appearance","security","about","profile","family")) {
+                        BackHandler { back() }
+                        Column(Modifier.padding(Gutter)) {
+                            Link("Назад", back)
+                            Title("Суммы скрыты")
+                            Action("Показать суммы", eye)
+                        }
+                        return@composable
+                    }
                     if (page=="calculator") {
                         val status = if (doc.shared) vm.cloud.message.collectAsStateWithLifecycle().value
                             else if (doc.space=="demo") "Демо · без синхронизации" else "Только на устройстве"
@@ -393,7 +442,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                             )
                         }
                         AdvisorScreen(doc, route.substringAfter(':', ""), status, if(doc.shared) vm.cloud.slot else 1,
-                            back, { go("plan") }) { updated, done ->
+                            back, { go("plan") }, go = go, available = currentPayday(doc.book, settings)?.takeIf { it.complete }?.free) { updated, done ->
                                 if (doc.shared && doc.book.requiresUpgradeConfirmation(updated)) {
                                     pendingSave = { vm.saveContribution(doc, updated, true, done) }
                                 } else vm.saveContribution(doc, updated, false, done)
@@ -402,7 +451,7 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                     }
                     var dirty by rememberSaveable { mutableStateOf(false) }
                     var confirm by remember { mutableStateOf(false) }
-                    val form = page in setOf("rules","method","newRate","editDebt","addDebt","entry","account","pay","early","goal","contribution","categories","addPlan","cycle")
+                    val form = page in setOf("quickExpense","quickIncome","quickTransfer","mark","rules","method","newRate","editDebt","addDebt","entry","account","pay","early","goal","contribution","categories","addPlan","cycle")
                     val leave = { if (page=="import") vm.imports.clear()
                         if (dirty && form) confirm = true else back() }
                     BackHandler(dirty && form) { confirm = true }
@@ -410,41 +459,62 @@ internal fun Workspace(doc: Document, vm: BalanceModel, theme: String) {
                         title = { Title("Выйти без сохранения?") },
                         confirmButton = { Link("Выйти") { confirm = false; back() } },
                         dismissButton = { Link("Продолжить ввод") { confirm = false } })
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Gutter),
-                        verticalArrangement = Arrangement.spacedBy(if (page == "home") 8.dp else 10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (route != root) IconButton(leave) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Назад") }
-                            if (page == "home") {
-                                Avatar(doc.book.members.joinToString("") { it.take(1) },vm.cloud.avatars.collectAsStateWithLifecycle().value[vm.cloud.role]) { go("family") }
-                                Spacer(Modifier.width(10.dp))
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(titles[page] ?: "Баланс", style = MaterialTheme.typography.headlineSmall)
-                                if (doc.shared) {
-                                    val status by vm.cloud.message.collectAsStateWithLifecycle()
-                                    Text(status, style = MaterialTheme.typography.labelMedium,
-                                        color = if (status == "Синхронизировано") Positive else MaterialTheme.colorScheme.onSurfaceVariant)
-                                } else if (page == "home" || doc.space == "demo") {
-                                    Text(if (doc.space == "demo") "Демо · без синхронизации" else "Только на устройстве",
-                                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            if (page == "home") IconButton({ go("alerts") }) { Icon(Icons.Outlined.Notifications, "Уведомления") }
+                    val scroll=rememberScrollState()
+                    val pinned=keyboard && page.startsWith("quick")
+                    Column(Modifier.fillMaxSize().then(if(pinned) Modifier else Modifier.verticalScroll(scroll)).padding(Gutter),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 10.dp)) {
+                        val title = when(page) {
+                            "home" -> doc.book.members.getOrNull(slot-1)?.takeUnless { it.isBlank() || it=="Я" }
+                                ?.let { "Привет, $it!" } ?: "Привет!"
+                            "debt" -> contract?.name ?: "Договор"
+                            else -> titles[page] ?: "Баланс"
+                        }
+                        PageHeader(title, if(route != root) leave else null,
+                            if (page=="debt") listOfNotNull(contract?.bank,contract?.owner).filter(String::isNotBlank).joinToString(" · ") else "") {
+                            if (page=="home") IconButton({ go("alerts") }) { Icon(Icons.Outlined.Notifications,"Уведомления") }
+                            if (page=="debts") AddContract(go)
+                            if (page=="house") IconButton({ go("more") }) { Icon(Icons.Outlined.Settings,"Настройки семьи") }
+                            if (hidden && page!="home") IconButton(eye) { Icon(Icons.Outlined.VisibilityOff,"Показать суммы") }
+                        }
+                        if (doc.shared && page!="house") {
+                            val status by vm.cloud.message.collectAsStateWithLifecycle()
+                            if (status!="Синхронизировано") Caption(status)
+                        } else if (doc.space=="demo" && page!="house") Caption("Демо · без синхронизации")
+                        if (page in setOf("debt","pay","early","terms","mark","schedule","editDebt","rules","statements","method","cycle","rates","newRate") && contract==null) {
+                            Text("Договор больше недоступен")
+                            return@Column
                         }
                         if (page == "home" && doc.book.accounts.isEmpty()) Action("Настроить пространство") { go("start") }
                         when (page) {
+                            "home","payday" -> HomePage(doc.book, settings, hidden, eye, go, page=="payday")
+                            "debts","creditCalendar" -> Credits(doc.book, hidden, go, page=="creditCalendar")
+                            "debt" -> ContractPage(doc.book, contract!!, hidden, go)
+                            "chooseDebt" -> ChooseContract(doc.book, go)
+                            "house" -> FamilyPage(doc, vm, hidden, go)
+                            "analytics" -> Analysis(doc.book, hidden, go) { vm.save(doc,it) }
                             "signals" -> NotificationPage(doc,vm)
                             "import" -> ImportPage(doc,vm,back)
                             "more","family","settings","appearance","security","export","about","profile","start" ->
                                 Options(page, doc, vm, theme, go)
                             else -> {
-                                val initial = remember { doc }
+                                val initial = rememberSaveable { doc.revision }
                                 val editing = form || page == "budget"
-                                if (editing && doc.shared && initial != doc) {
+                                if (editing && doc.shared && initial != doc.revision) {
                                     Text("Семейные данные изменились. Откройте форму заново.", color = Negative)
                                     Link("Назад", back)
                                 } else CompositionLocalProvider(LocalEdited provides { dirty = true }) {
-                                    Finance(route, doc.book, { vm.save(doc, it) }, go, back, if (doc.shared) vm.cloud.slot else 1, doc.space, vm)
+                                    val finish: (Book) -> Unit = { updated ->
+                                        vm.saveContribution(doc, updated, false) {
+                                            if (nav.currentBackStackEntry == stack) back()
+                                        }
+                                    }
+                                    if (page.startsWith("quick")) QuickEntry(doc.book, page, slot, prefs, go, pinned) { updated, source ->
+                                        vm.saveContribution(doc, updated, false) {
+                                            prefs.edit().putString("source", source).apply()
+                                            if (nav.currentBackStackEntry == stack) back()
+                                        }
+                                    } else if (page=="mark") MarkPayment(doc.book,contract!!,id.substringAfter('|'),slot,go,finish)
+                                    else Finance(route, doc.book, { vm.save(doc, it) }, go, back, slot, doc.space, vm, finish)
                                 }
                             }
                         }
@@ -462,12 +532,18 @@ internal fun BalanceBar(selected:Int,select:(Int)->Unit) {
     val labelSize = minOf(12f, androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / (28f * scale))
     NavigationBar(modifier = Modifier.navigationBarsPadding().height(if (largeLabels) 94.dp else 68.dp), windowInsets = WindowInsets(0), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
         tabs.forEachIndexed { index, tab ->
-            NavigationBarItem(selected == index, { select(index) },
+            if (index == 2) {
+                Box(Modifier.weight(1f), contentAlignment=Alignment.Center) {
+                    FilledIconButton({ select(2) }, Modifier.size(48.dp), shape=CircleShape) {
+                        Icon(Icons.Outlined.Add,"Добавить",Modifier.size(30.dp))
+                    }
+                }
+            } else NavigationBarItem(selected == index, { select(index) },
                 icon = {
                     val image = if (selected != index) tab.image else when (tab.path) {
                         "home" -> Icons.Filled.Home
                         "debts" -> Icons.Filled.CreditCard
-                        "expenses" -> Icons.Filled.ShoppingBag
+                        "house" -> Icons.Filled.People
                         "analytics" -> Icons.Filled.BarChart
                         else -> tab.image
                     }

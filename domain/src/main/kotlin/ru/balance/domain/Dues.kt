@@ -23,6 +23,7 @@ class Dues internal constructor(private val debt: Debt, payments: List<Entry>,
         !skipped(it) && (paid(it) < (point(it)?.amount ?: debt.payment) || debt.payment <= 0)
     } ?: MONTHS.toLong()
     private fun paid(month: Long) = posted[month].orEmpty().map { it.amount }.total()
+    internal fun partiallyPaid(index: Long) = paid(offset + index) > 0L
     fun date(index: Long) = planned(offset + index)
     fun unpaid(index: Long, payment: Long = debt.payment) = if (skipped(offset+index)) 0L else ((point(offset+index)?.amount ?: payment) - paid(offset + index)).coerceAtLeast(0)
     internal fun charge(index: Long, balance: Long, cash: Long, deferred: Long, rule: Contract,

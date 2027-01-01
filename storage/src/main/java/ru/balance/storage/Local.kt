@@ -106,7 +106,23 @@ internal class Vault(private val loadKey: () -> SecretKey = {
     }
 }
 
-class Local internal constructor(private val context: Context, internal val vault: Vault) : BookRepository {
+interface ForecastReserve {
+    fun readReserve(key:String):Long
+    fun writeReserve(key:String, amount:Long)
+}
+
+class Local internal constructor(private val context: Context, internal val vault: Vault) : BookRepository, ForecastReserve {
+    private val reserves get() = context.getSharedPreferences("forecast-reserves",0)
+    override fun readReserve(key:String):Long {
+        val raw=reserves.getString(key,null) ?: return 0L
+        val bytes=android.util.Base64.decode(raw,android.util.Base64.NO_WRAP)
+        return java.nio.ByteBuffer.wrap(vault.unseal(bytes,"reserve:$key")).long.also { require(it>=0) }
+    }
+    override fun writeReserve(key:String,amount:Long) {
+        require(amount>=0)
+        val bytes=vault.seal(java.nio.ByteBuffer.allocate(8).putLong(amount).array(),"reserve:$key")
+        check(reserves.edit().putString(key,android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP)).commit())
+    }
     constructor(context: Context) : this(context, Vault())
     val signals = Signals(context,vault)
     internal val db = Room.databaseBuilder(context, LocalDb::class.java, "balance.db").build()
@@ -123,7 +139,7 @@ class Local internal constructor(private val context: Context, internal val vaul
         require(space in listOf("demo", "personal"))
         val row = db.unpack(space, vault)
         if (row == null) save(Document(space, 0, Book()), if (space == "demo") demo() else Book())
-        else Document(space, row.first, json.decodeFromString<Book>(row.second.decodeToString()))
+        else Document(space, row.first, json.decodeFromString<Book>(row.second.decodeToString()).checked())
     }
 
     override suspend fun save(previous: Document, next: Book): Document = withContext(Dispatchers.IO) {

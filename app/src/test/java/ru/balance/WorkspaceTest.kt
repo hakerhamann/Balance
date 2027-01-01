@@ -409,7 +409,8 @@ class WorkspaceTest {
         ui.setContent { BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") } }
         fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
         fun back() = ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
-        ui.onNodeWithText("Ещё").performClick()
+        ui.onNodeWithText("Семья").performClick()
+        ui.onNodeWithContentDescription("Настройки семьи").performClick()
         tap("Календарь платежей")
         ui.onNodeWithText("События месяца").assertExists()
         capture("calendar")
@@ -496,7 +497,8 @@ class WorkspaceTest {
                 BalanceTheme("Тёмная") { Workspace(personal, vm, "Тёмная") }
             }
         }
-        ui.onNodeWithText("Ещё").performClick()
+        ui.onNodeWithText("Семья").performClick()
+        ui.onNodeWithContentDescription("Настройки семьи").performClick()
         ui.onNodeWithText("Плановые операции").performScrollTo().performClick()
         ui.onNodeWithText("Пока нет планов").assertExists()
         ui.onNodeWithText("Добавить в план").performScrollTo().performClick()
@@ -511,6 +513,10 @@ class WorkspaceTest {
         val expense = sample.plans.first().copy(title = "Интернет", start = date.toString())
         val doc = Document("demo", 1, sample.copy(plans = listOf(expense)))
         ui.setContent { BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") } }
+        ui.onNodeWithText("Семья").performClick()
+        ui.onNodeWithText("Планы").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Следующий месяц").performScrollTo().performClick()
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Интернет").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Интернет").performScrollTo().performClick()
         ui.onNodeWithText("Весь месяц").assertExists()
         ui.onNodeWithText("Интернет").assertExists()
@@ -521,6 +527,8 @@ class WorkspaceTest {
         val doc = Document("demo", 1, demo())
         ui.setContent { BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") } }
         fun tap(text: String) = ui.onNodeWithText(text).performScrollTo().performClick()
+        ui.onNodeWithText("Аналитика").performClick()
+        tap("История месяцев")
         ui.onNodeWithContentDescription("Предыдущий месяц").performClick()
         ui.onNodeWithText("На конец месяца").assertExists()
         ui.onNodeWithContentDescription("Следующий месяц").performClick()
@@ -554,6 +562,7 @@ class WorkspaceTest {
         val doc = Document("demo", 1, demo())
         ui.setContent { BalanceTheme("Светлая") { Workspace(doc, vm, "Светлая") } }
         ui.onNodeWithText("Аналитика").performClick()
+        ui.onNodeWithText("Доходы, долги и баланс").performScrollTo().performClick()
         ui.onNodeWithText("12 мес.").performScrollTo().performClick()
         ui.onNodeWithTag("trend-1").performScrollTo().performClick().assertIsSelected()
         val previous = java.time.YearMonth.now().minusMonths(1)
@@ -584,6 +593,8 @@ class WorkspaceTest {
                 BalanceTheme("Тёмная") { Workspace(doc, vm, "Тёмная") }
             }
         }
+        ui.onNodeWithText("Семья").performClick()
+        ui.onNodeWithContentDescription("Настройки семьи").performClick()
         ui.onNodeWithText("Здоровье семьи").performScrollTo().performClick()
         ui.onNodeWithText("Добавить счёт").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Анализ расходов").performScrollTo().performClick()
@@ -607,15 +618,19 @@ class WorkspaceTest {
                 }
             }
         }
-        ui.onNodeWithText("Общий баланс").assertIsDisplayed()
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Свободно до зарплаты").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Свободно до зарплаты").assertIsDisplayed()
         capture("home")
-        ui.onNodeWithContentDescription("Скрыть баланс").performClick()
-        ui.onNodeWithText("•••••• ₽").assertExists()
-        ui.onNodeWithContentDescription("Показать баланс").performClick()
-        ui.onNodeWithText("•••••• ₽").assertDoesNotExist()
-        ui.onNodeWithText("Долги").performClick()
+        ui.onNodeWithContentDescription("Скрыть суммы").performClick()
+        ui.onAllNodesWithText("•••• ₽")[0].assertExists()
+        ui.onNodeWithContentDescription("Показать суммы").performClick()
+        ui.onNodeWithText("•••• ₽").assertDoesNotExist()
+        ui.onAllNodesWithText("Кредиты").filterToOne(hasClickAction()).performClick()
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Все договоры · 2").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Все договоры · 2").performScrollTo().performClick()
         capture("debts")
-        ui.onNodeWithText("Автомобиль").performClick()
+        ui.onNodeWithText("Автомобиль").performScrollTo().performClick()
+        ui.onNodeWithText("Условия договора").performScrollTo().performClick()
         ui.onNodeWithText("Текущая задолженность").assertExists()
         capture("loan")
         ui.onNodeWithText("Калькулятор").performScrollTo().performClick()
@@ -628,7 +643,9 @@ class WorkspaceTest {
         ui.onNodeWithText("Следующий платёж").assertExists()
         ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         ui.onNodeWithText("Покупки").performScrollTo().performClick()
+        ui.onNodeWithText("Условия договора").performScrollTo().performClick()
         ui.onNodeWithText("Льготный период").assertExists()
         capture("card")
         ui.onNodeWithText("Проценты до закрытия").performScrollTo()
@@ -637,14 +654,17 @@ class WorkspaceTest {
         ui.onNode(hasText("Без льготы") and hasClickAction()).performScrollTo().performClick()
         ui.onNodeWithText("Будущие проценты").assertExists()
         ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         ui.onNodeWithText("План погашения").performScrollTo().performClick()
         ui.onNodeWithText("Лавина").assertExists()
         capture("plan")
-        ui.onNodeWithText("Расходы").performClick()
+        ui.onAllNodesWithText("Аналитика").filterToOne(hasClickAction()).performClick()
+        ui.onNodeWithText("Журнал операций").performScrollTo().performClick()
         capture("expenses")
-        ui.onNodeWithText("Аналитика").performClick()
+        ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         capture("analytics")
-        ui.onNodeWithText("Ещё").performClick()
+        ui.onNodeWithText("Семья").performClick()
+        ui.onNodeWithContentDescription("Настройки семьи").performClick()
         ui.onNodeWithText("Мы вместе").performClick()
         capture("family")
         ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
@@ -666,7 +686,7 @@ class WorkspaceTest {
         ui.onNodeWithText("Безопасность").performScrollTo().performClick()
         ui.onNodeWithText("Включить блокировку").assertIsDisplayed()
         capture("security")
-        ui.onNodeWithText("Долги").performClick()
+        ui.onAllNodesWithText("Кредиты").filterToOne(hasClickAction()).performClick()
         ui.onNodeWithText("Лавина").assertExists()
     }
 

@@ -11,18 +11,25 @@ class NavigationTest {
     private fun demo() {
         ui.waitUntil(15000) { ui.onAllNodesWithText("Открыть демо").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Открыть демо").performScrollTo().performClick()
-        ui.waitUntil(15000) { ui.onAllNodesWithText("Общий баланс").fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Свободно до зарплаты").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun allDebts() {
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Все договоры · 2").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Все договоры · 2").performScrollTo().performClick()
     }
 
     @Test fun tabsAndNestedRoutes() {
         demo()
-        ui.onNodeWithText("Долги").performClick()
+        ui.onAllNodesWithText("Кредиты").filterToOne(hasClickAction()).performClick()
+        allDebts()
         ui.onNodeWithText("План погашения").performScrollTo().performClick()
         ui.onNodeWithText("Лавина").assertExists()
-        ui.onNodeWithText("Ещё").performClick()
+        ui.onNodeWithText("Семья").performClick()
+        ui.onNodeWithContentDescription("Настройки семьи").performClick()
         ui.onNodeWithText("Мы вместе").performScrollTo().performClick()
         ui.onNodeWithText("Анна").assertExists()
-        ui.onNodeWithText("Долги").performClick()
+        ui.onAllNodesWithText("Кредиты").filterToOne(hasClickAction()).performClick()
         ui.onNodeWithText("Лавина").assertExists()
         ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         ui.onNodeWithText("Общая задолженность").assertExists()
@@ -32,8 +39,10 @@ class NavigationTest {
         demo()
         fun tap(name: String) = ui.onNodeWithText(name).performScrollTo().performClick()
         fun back() = ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
-        ui.onNodeWithText("Долги").performClick()
+        ui.onAllNodesWithText("Кредиты").filterToOne(hasClickAction()).performClick()
+        allDebts()
         tap("Покупки")
+        tap("Условия договора")
         tap("Тариф и порядок погашения")
         tap("Снятия")
         ui.onNodeWithText("Доля суммы, %").performScrollTo().performTextReplacement("2,9")
@@ -48,8 +57,8 @@ class NavigationTest {
 
     @Test fun invalidExpenseIsNotSaved() {
         demo()
-        ui.onNodeWithText("＋  Добавить операцию").performScrollTo().performClick()
-        ui.onNodeWithText("Сохранить").performScrollTo().performClick()
+        ui.onNodeWithText("Расход").performScrollTo().performClick()
+        ui.onNodeWithText("Сохранить").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         ui.onNodeWithText("Введите сумму с точностью до копеек").assertExists()
     }
 }

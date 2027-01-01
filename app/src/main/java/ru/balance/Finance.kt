@@ -192,7 +192,7 @@ internal fun submit(label: String, valid: Boolean, action: () -> Unit) {
     }
 }
 
-private val kinds = mapOf(Kind.EXPENSE to "Расход", Kind.INCOME to "Доход", Kind.TRANSFER to "Перевод",
+internal val kinds = mapOf(Kind.EXPENSE to "Расход", Kind.INCOME to "Доход", Kind.TRANSFER to "Перевод",
     Kind.PAYMENT to "Погашение", Kind.REFUND to "Возврат", Kind.ADJUSTMENT to "Корректировка", Kind.WITHDRAWAL to "Снятие наличных")
 private val Book.people get() = members.ifEmpty { listOf("Я") }
 private val Book.openDebts get() = debts.filter { remaining(it) > 0 }
@@ -200,19 +200,27 @@ private fun List<Entry>.during(m: YearMonth) = filter { it.date.startsWith(m.toS
 private fun List<Entry>.impulse() = filter { it.spontaneous && it.kind == Kind.EXPENSE }
 
 @Composable
-fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)->Unit, back:()->Unit, slot:Int = 1, space:String = "demo", model: BalanceModel? = null) = with(book) {
+fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)->Unit, back:()->Unit, slot:Int = 1, space:String = "demo", model: BalanceModel? = null, onFinish: ((Book)->Unit)? = null) = with(book) {
     val page = route.substringBefore(':')
     val id = route.substringAfter(':', "")
     val debt = debts.find { it.id == id }
     val today = LocalDate.now().toString()
     val now = YearMonth.now()
 
-    val finish: (Book) -> Unit = { save(it); back() }
+    val finish: (Book) -> Unit = onFinish ?: { save(it); back() }
     when(page) {
-        "home" -> Dashboard(go, model)
+        "months","home" -> Dashboard(go, model)
+        "reports" -> report("analytics",save,go,model)
+        "posting" -> history(active.filter { it.id == id },save,initial=id)
+        "schedule" -> if (debt != null) {
+            val rows = calculation(this,debt) { forecast(debt,LocalDate.now()) }
+            if (rows != null && rows.isNotEmpty()) installmentList(rows) else Caption("Проверьте данные графика")
+            Link("Условия договора") { go("terms:"+debt.id) }
+        }
         "health" -> HealthScreen(go)
         "spending" -> Spending(go)
         "accounts" -> {
+            Link("Все операции") { go("entry") }
             Action("Добавить счёт") { go("account") }
             accounts.forEach {
                 Panel {
@@ -394,7 +402,7 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
         }
         "entry","pay","early" -> operation(debt,finish,go,slot,page == "early")
         "expenses","analytics","spontaneous" -> report(page,save,go,model)
-        "debts" -> debtList(go)
+        "allDebts","debts" -> debtList(go)
         "archive" -> Archive(go)
         "rates" -> if (debt != null) RateHistory(debt, save, go)
         "newRate" -> if (debt != null) NewRate(debt, finish)
@@ -409,14 +417,14 @@ fun ColumnScope.Finance(route:String, book:Book, save:(Book)->Unit, go:(String)-
             }
             debtForm(debt,finish)
         }
-        "debt" -> if(debt!=null) detail(debt,go,save,finish)
+        "terms","debt" -> if(debt!=null) detail(debt,go,save,finish)
         "plan" -> {
             if (openDebts.isEmpty()) {
                 Text("Нет долгов для расчёта")
                 Link("Добавить долг") { go("addDebt") }
             } else repaymentPlan(go, save, model)
         }
-        "calendar", "forecast", "planned", "addPlan" -> Planning(route, save, go, back, BuildConfig.DEVICE_LOGIN || space in listOf("personal", "demo"))
+        "calendar", "forecast", "planned", "addPlan" -> Planning(route, save, go, back, BuildConfig.DEVICE_LOGIN || space in listOf("personal", "demo"),finish)
         "alerts" -> {
             val current = active.during(now)
             val list = remember(this) {
@@ -556,10 +564,10 @@ private fun Book.operation(target: Debt?, finish:(Book)->Unit, go:(String)->Unit
 }
 
 @Composable
-private fun Book.history(list: List<Entry>, save: (Book)->Unit, heading: String = "История операций") {
+internal fun Book.history(list: List<Entry>, save: (Book)->Unit, heading: String = "История операций", initial:String="") {
     Title(heading)
     if(list.isEmpty()) Text("Нет операций за этот период")
-    var selected by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable { mutableStateOf(initial) }
     var error by rememberSaveable { mutableStateOf(false) }
     val ordered = remember(list) { list.asReversed().sortedByDescending { it.date } }
     val row: @Composable (Entry) -> Unit = { e ->

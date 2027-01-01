@@ -41,9 +41,11 @@ class LayoutTest {
                 BalanceTheme("Светлая") { Workspace(doc,vm,"Светлая") }
             }
         }
-        ui.onNodeWithText("＋  Добавить операцию").performScrollTo().performClick()
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Расход").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Расход").performScrollTo().performClick()
         ui.onNodeWithText("Сумма, ₽").performTextReplacement("12,34")
-        ui.onNodeWithText("Расходы").performClick()
+        ui.onAllNodesWithText("Аналитика").filterToOne(hasClickAction()).performClick()
+        ui.onNodeWithText("Журнал операций").performScrollTo().performClick()
         ui.onNodeWithContentDescription("Диаграмма по категориям").performScrollTo().performTouchInput {
             click(androidx.compose.ui.geometry.Offset(width * 0.9f,height / 2f))
         }
@@ -59,7 +61,8 @@ class LayoutTest {
         ui.onNodeWithText("Сохранить").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         ui.onNodeWithText("Выйти").performClick()
-        ui.onNodeWithText("Общий баланс").assertExists()
+        ui.waitUntil(15000) { ui.onAllNodesWithText("Свободно до зарплаты").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Свободно до зарплаты").assertExists()
     }
 
     private fun checkLayout(width: Int) {
@@ -92,9 +95,12 @@ class LayoutTest {
         }
         repeat(4) { n ->
             ui.runOnIdle { mode = n }
-            ui.onNodeWithText("Общий баланс").assertExists()
+            ui.waitUntil(15000) { ui.onAllNodesWithText("Свободно до зарплаты").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Свободно до зарплаты").assertExists()
             shot("home")
-            ui.onNodeWithText("Долги").performClick()
+            ui.onAllNodesWithText("Кредиты").filterToOne(hasClickAction()).performClick()
+            ui.waitUntil(15000) { ui.onAllNodesWithText("Все договоры · 2").fetchSemanticsNodes().isNotEmpty() }
+            tap("Все договоры · 2")
             shot("debts")
             tap("Автомобиль")
             shot("loan")
@@ -104,11 +110,13 @@ class LayoutTest {
             back()
             tap("План погашения")
             shot("plan")
-            ui.onNodeWithText("Расходы").performClick()
+            ui.onAllNodesWithText("Аналитика").filterToOne(hasClickAction()).performClick()
+            ui.onNodeWithText("Журнал операций").performScrollTo().performClick()
             shot("expenses")
-            ui.onNodeWithText("Аналитика").performClick()
+            back()
             shot("analytics")
-            ui.onNodeWithText("Ещё").performClick()
+            ui.onNodeWithText("Семья").performClick()
+            ui.onNodeWithContentDescription("Настройки семьи").performClick()
             shot("more")
             tap("Мы вместе")
             shot("family")

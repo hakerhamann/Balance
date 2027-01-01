@@ -53,11 +53,17 @@ class DemoTraceTest {
         fun back() = ui.onNodeWithContentDescription("Назад").performScrollTo().performClick()
         shot("home")
         repeat(3) { n ->
-            trace("debts") { tab("Долги") }
+            trace("debts") { tab("Кредиты") }
+            if (n==0) {
+                ui.waitUntil(20000) { ui.onAllNodesWithText("Все договоры · 2").fetchSemanticsNodes().isNotEmpty() }
+                tap("Все договоры · 2")
+            }
             if (n == 0) shot("debts")
             tap("Покупки")
+            tap("Условия договора")
             if (n == 0) shot("card")
             trace("scroll") { ui.onNodeWithText("История ставок").performScrollTo() }
+            back()
             back()
             if (n < 2) tab("Главная")
         }
@@ -66,11 +72,13 @@ class DemoTraceTest {
         back()
         tap("План погашения")
         shot("plan")
-        tab("Расходы")
-        shot("expenses")
         tab("Аналитика")
+        tap("Журнал операций")
+        shot("expenses")
+        back()
         shot("analytics")
-        tab("Ещё")
+        tab("Семья")
+        ui.onNodeWithContentDescription("Настройки семьи").performClick()
         shot("more")
         tap("Мы вместе")
         shot("family")

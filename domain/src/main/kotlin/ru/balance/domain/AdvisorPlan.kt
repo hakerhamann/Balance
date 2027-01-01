@@ -250,7 +250,7 @@ fun Book.clarify(d:Debt, value:Long, deadline:LocalDate, revision:Long, today:Lo
     }
     val patch=buildJsonObject {
         put("version",2); put("mode","PATCH"); put("format","Balance Import"); put("currency","RUB")
-        put("importId","manual-"+UUID.randomUUID().toString()); put("generatedAt",java.time.OffsetDateTime.now().toString())
+        put("importId","manual-"+UUID.randomUUID().toString().replace('-', '_')); put("generatedAt",java.time.OffsetDateTime.now().toString())
         put("asOf",today.toString())
         putJsonArray("sources") { addJsonObject {
             put("id","manual"); put("kind","SCREEN"); put("origin","USER_CONFIRMED"); put("date",today.toString())

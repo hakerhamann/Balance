@@ -10,7 +10,7 @@ fixture=storage/src/test/java/ru/balance/storage/UpgradeFixtureTest.kt
 cp "$fixture" "$old/$fixture"
 (cd "$old" && ./gradlew -PbalanceDev=true :storage:testDebugUnitTest --tests '*UpgradeFixtureTest')
 mkdir -p storage/build/previous
-cp "$old"/storage/build/upgrade/{old.db,old.bala,expected.sha256} storage/build/previous/
+cp "$old"/storage/build/upgrade/{old.db,old.bala,expected.sha256,totals} storage/build/previous/
 echo 15ed3a7 >storage/build/previous/version
 BALANCE_REQUIRE_151=1 ./gradlew -PbalanceDev=true :storage:testDebugUnitTest --tests '*UpgradeReadTest' --rerun-tasks
 grep -q 'Чтение Room из v1.5.1' storage/build/test-results/testDebugUnitTest/TEST-*.UpgradeReadTest.xml

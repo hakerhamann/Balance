@@ -1,4 +1,4 @@
-"""Проверка семейной сборки 2.0.0 без вывода адресов, содержимого и ключей."""
+"""Проверка семейной сборки 2.1.0 без вывода адресов, содержимого и ключей."""
 import argparse
 import hashlib
 import http.client
@@ -57,6 +57,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("previous", type=Path)
     parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--from-22", action="store_true")
     args = parser.parse_args()
     endpoint = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
     public_key = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "").strip()
@@ -68,9 +69,9 @@ def main():
             "Нужен адрес действующего HTTPS-шлюза с портом")
     raw = ca.read_bytes()
     root = ssl.PEM_cert_to_DER_cert(raw.decode("ascii").strip()) if b"-----BEGIN CERTIFICATE" in raw else raw
-    cert = check_apk(args.previous, "1.5.1", 22, endpoint, public_key, root)
+    cert = check_apk(args.previous, "1.5.1" if args.from_22 else "2.0.0", 22 if args.from_22 else 23, endpoint, public_key, root)
     if args.candidate:
-        new = check_apk(args.candidate, "2.0.0", 23, endpoint, public_key, root)
+        new = check_apk(args.candidate, "2.1.0", 24, endpoint, public_key, root)
         with ZipFile(args.candidate) as apk:
             require(all(f"balance-import-v{v}.schema.json" in apk.namelist() for v in (1, 2)), "Нет схемы импорта")
             require(not any(re.search(r"traineddata|tessdata|tesseract|liblept|pdfbox", name, re.I)

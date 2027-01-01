@@ -22,14 +22,14 @@ class InstalledUpgradeTest {
                 .post(Entry(Kind.PAYMENT,10001,"account","2025-01-01",debtId="loan",id="early|seed"))
                 .post(Entry(Kind.EXPENSE,1,"account","2025-01-02",id="cancel")).cancel("cancel")
             if(mode=="seed") {
-                assertEquals(22,version)
+                assertTrue(version in 22..23)
                 assertEquals(1L,doc.revision)
                 assertEquals(Book(),doc.book)
                 val saved=app.local.save(doc,b)
                 assertTrue(proof.edit().putLong("rev",saved.revision).commit())
             } else {
                 assertEquals("check",mode)
-                assertEquals(23,version)
+                assertEquals(24,version)
                 assertEquals(proof.getLong("rev",-1),doc.revision)
                 assertEquals(b,doc.book)
                 assertEquals(89999L,doc.book.totalDebt)

@@ -37,7 +37,7 @@ private val headings=listOf("","Досрочное погашение","Реко
 
 @Composable
 internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,exit:()->Unit,
-                           classic:()->Unit,save:(Book,()->Unit)->Unit) {
+                           classic:()->Unit,go:((String)->Unit)?=null,available:Long?=null,save:(Book,()->Unit)->Unit) {
     val book=doc.book
     val large=LocalDensity.current.fontScale>1.15f
     var today by remember { mutableStateOf(LocalDate.now()) }
@@ -89,7 +89,10 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
     val scroll=key(page) { rememberScrollState() }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll).padding(horizontal=Gutter,vertical=10.dp),
         verticalArrangement=Arrangement.spacedBy(11.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
+        if (page==1 && go!=null) {
+            PageHeader("Кредиты",{back()})
+            CreditTabs(2,go)
+        } else Row(verticalAlignment=Alignment.CenterVertically) {
             IconButton({back()}) { Icon(Icons.AutoMirrored.Outlined.ArrowBack,"Назад") }
             Column {
                 Text(headings[page],style=MaterialTheme.typography.headlineSmall,letterSpacing=(-.4).sp)
@@ -106,7 +109,7 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
             }
             return@Column
         }
-        if(page==1 || page==7 || page in 4..5 && path.size>1 && path[path.lastIndex-1] in listOf(1,7)) {
+        if(page==1 && go==null || page==7 || page in 4..5 && path.size>1 && path[path.lastIndex-1] in listOf(1,7)) {
             Row(Modifier.fillMaxWidth().then(if(large) Modifier.horizontalScroll(rememberScrollState()) else Modifier),horizontalArrangement=if(large) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween) {
                 listOf("Советник","План","Калькулятор").forEachIndexed { i,text ->
                     val active=when(i) { 0->page==1; 1->page==7; else->page in 4..5 }
@@ -129,13 +132,7 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
         when(page) {
             1 -> {
                 Panel {
-                    Big("Долги семьи",size=20)
-                    Big(money(book.totalDebt),size=34)
-                    Caption("Договоров · "+open.size)
-                }
-                Panel {
-                    Mode(monthly) { monthly=it }
-                    Spacer(Modifier.height(3.dp))
+                    Big("Сколько направить на погашение?",size=21)
                     MoneyInput(if(monthly) "Доплата в месяц" else "Свободная сумма",raw) { raw=it;error="" }
                     Caption("Сверх обязательных платежей")
                     listOf(5,10,25,50).chunked(if(large) 2 else 4).forEach { group ->
@@ -144,13 +141,16 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
                                 Surface(onClick={raw=(n*1000).toString();error=""},modifier=Modifier.weight(1f),
                                     shape=MaterialTheme.shapes.small,border=BorderStroke(1.dp,colors.outlineVariant),
                                     color=if(amount==n*100000L) colors.secondaryContainer else colors.surface) {
-                                    Box(Modifier.heightIn(min=39.dp),contentAlignment=Alignment.Center) {
+                                    Box(Modifier.heightIn(min=48.dp),contentAlignment=Alignment.Center) {
                                         Text("$n 000 ₽",fontSize=13.sp)
                                     }
                                 }
                             }
                         }
                     }
+                    Mode(monthly) { monthly=it }
+                    if (go!=null && amount>0 && (available==null || amount>available))
+                        Caption(if(available==null) "Гипотеза. Проверьте запас до зарплаты" else "Риск дефицита. До зарплаты свободно "+money(available))
                     DateSelect(date,today,monthly) { date=it }
                     PrimaryAction("Рассчитать") {
                         if(valid()) {
@@ -158,6 +158,10 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
                             push(if(monthly) 7 else 2)
                         }
                     }
+                }
+                if(go!=null) Panel {
+                    AmountRow("Мой план",icon=Icons.Outlined.Description) { monthly=true;push(7) }
+                    AmountRow("Калькулятор",icon=Icons.Outlined.Calculate) { detail(open.find { it.id==selected } ?: open.first(),amount) }
                 }
                 book.savedPlans.sortedBy { it.date }.forEach { row ->
                     val left=row.remaining(book).values.sum()
@@ -215,12 +219,33 @@ internal fun AdvisorScreen(doc:Document,initial:String,status:String,slot:Int,ex
                             }
                         }
                     }
-                    TextButton({push(3)},Modifier.fillMaxWidth()) { Text("Изменить суммы") }
-                    PrimaryAction("Сравнить стратегии") { push(8) }
-                    if(advice.shares.isNotEmpty()) Link("К выполнению") {
-                        execute(advice.shares.associate { it.debt.id to it.quote.applied },date)
+                    var why by rememberSaveable { mutableStateOf(false) }
+                    var options by rememberSaveable { mutableStateOf(false) }
+                    if(go!=null) {
+                        metric("Не распределено",money(advice.reserve))
+                        if (advice.shares.any { it.quote.fee!=0L }) metric("Комиссии",money(advice.shares.sumOf { it.quote.fee }))
+                        Panel {
+                            AmountRow("Почему так?") { why=!why }
+                            AmountRow("Другие варианты") { options=!options }
+                        }
+                        if(advice.shares.isNotEmpty()) PrimaryAction("Перейти к погашению") {
+                            execute(advice.shares.associate { it.debt.id to it.quote.applied },date)
+                        }
                     }
-                    Panel {
+                    if(go==null || options) {
+                        TextButton({push(3)},Modifier.fillMaxWidth()) { Text("Изменить суммы") }
+                        PrimaryAction("Сравнить стратегии") { push(8) }
+                        if(go!=null) {
+                            Link("Помесячный расчёт и цели") { monthly=true;push(7) }
+                            Link("Классический план",classic)
+                            Link("Все договоры и история") { go("allDebts") }
+                        } else if(advice.shares.isNotEmpty()) Link("К выполнению") {
+                            execute(advice.shares.associate { it.debt.id to it.quote.applied },date)
+                        }
+                    }
+                    if(go!=null && (advice.safe==null || advice.safe!!<amount || available==null || available<amount))
+                        Text("Гипотеза. Перед внесением проверьте остаток и ближайшие обязательства",color=colors.error)
+                    if(go==null || why) Panel {
                         Title("Взнос · "+date.ruDay())
                         metric("Остаток",money(advice.reserve))
                         metric("Комиссии",money(advice.shares.sumOf { it.quote.fee }))

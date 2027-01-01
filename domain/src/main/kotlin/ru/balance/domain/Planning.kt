@@ -31,7 +31,8 @@ data class PlannedEvent(
     val debtId: String = "",
     internal val attempt: Int = 0,
     internal val source: Planned? = null,
-    val original: LocalDate = date
+    val original: LocalDate = date,
+    val partial: Boolean = false
 )
 
 data class ForecastDay(
@@ -119,23 +120,42 @@ fun Book.calendar(from: LocalDate, through: LocalDate, today: LocalDate = LocalD
     if (snapshot !== this) return snapshot.calendar(from, through, today)
     val span = ChronoUnit.DAYS.between(from, through)
     require(span in 0L..365L) { "Укажите интервал до 366 дней" }
+    val events = planEvents(from,through).toMutableList()
+    for (debt in debts) events.addAll(paymentEvents(debt, from, through))
+    return events.sortedBy { it.date }
+}
+
+/** Общий источник плановых дат. При переносе исполнение связано с исходной датой. */
+internal fun Book.planEvents(from:LocalDate,through:LocalDate):List<PlannedEvent> {
+    if (plans.isEmpty()) return emptyList()
     val events = mutableListOf<PlannedEvent>()
     val history = entries.filter { it.plannedId != null }.groupBy { it.plannedId to it.originalDay }
     val changes = exceptions.associateBy { it.planId to it.date }
-    val moved = moves.map { it.planId to it.original }.toSet()
-    val targets = moves.associateBy { it.planId to it.target }
+    val moved = moves.associateBy { it.planId to it.original }
+    val targets = moves.filter { LocalDate.parse(it.target) in from..through }.groupBy { it.planId }
     val enabled = accounts.filterNot { it.archived }.map { it.id }.toSet()
     plans.filter { it.accountId in enabled }.forEach { plan ->
-        for (day in 0L..span) {
-            val date = from.plusDays(day)
-            val target = plan.id to date.toString()
-            if (target in moved) continue
-            val original = targets[target]?.let { LocalDate.parse(it.original) } ?: date
+        fun append(original:LocalDate,date:LocalDate) {
             val key = plan.id to original.toString()
             plan.event(original, history[key].orEmpty(), changes[key], date)?.let(events::add)
         }
+        targets[plan.id].orEmpty().forEach { append(LocalDate.parse(it.original),LocalDate.parse(it.target)) }
+        val anchor = LocalDate.parse(plan.start)
+        val period = when (plan.frequency) {
+            Frequency.WEEKLY -> ChronoUnit.WEEKS
+            Frequency.MONTHLY -> ChronoUnit.MONTHS
+            Frequency.YEARLY -> ChronoUnit.YEARS
+            Frequency.ONCE -> null
+        }
+        var index = period?.between(anchor,from)?.coerceAtLeast(0) ?: 0L
+        while (true) {
+            val date = period?.let { anchor.plus(index,it) } ?: anchor
+            if (date>through) break
+            if (date>=from && (plan.id to date.toString()) !in moved) append(date,date)
+            if (period==null) break
+            index++
+        }
     }
-    for (debt in debts) events.addAll(paymentEvents(debt, from, through))
     return events.sortedBy { it.date }
 }
 
@@ -154,7 +174,7 @@ internal fun Book.paymentEvents(debt: Debt, from: LocalDate, through: LocalDate)
             val left = (amount-credit).coerceAtLeast(0L)
             credit = (credit-amount).coerceAtLeast(0L)
             if (left>0 && date in from..through && liability(debt)>0)
-                yield(PlannedEvent(date,debt.name,Kind.PAYMENT,left,debtId=debt.id))
+                yield(PlannedEvent(date,debt.name,Kind.PAYMENT,left,debtId=debt.id,partial=left<amount))
         }
         return@sequence
     }
@@ -170,7 +190,7 @@ internal fun Book.paymentEvents(debt: Debt, from: LocalDate, through: LocalDate)
         val split = contract(debt).cashLeft(balance, opening, cash)
         val interest = periods.charge(i, balance, split, 0, contract(debt), billing(debt).daily, accrual(debt))
         val amount = minOf(outstanding, Math.addExact(balance, interest))
-        if (date >= from) yield(PlannedEvent(date, debt.name, Kind.PAYMENT, amount, debtId = debt.id))
+        if (date >= from) yield(PlannedEvent(date, debt.name, Kind.PAYMENT, amount, debtId = debt.id, partial=periods.partiallyPaid(i)))
         balance -= (amount - interest).coerceAtLeast(0)
     }
 }
